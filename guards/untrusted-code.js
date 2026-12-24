@@ -132,11 +132,12 @@ function classify(words, cwd) {
 
   if (name === "npx" || name === "bunx") return runnerRemote(rest, cwd) ? name : null;
   if (/^(npm|pnpm|yarn|bun)$/.test(name)) {
+    if (valuesOf(rest, ["--registry"]).length && !/^(run|test|publish|view|info|whoami|login)$/.test(operands(rest, NODE_VALUES)[0])) return `${name} with another registry`;
     const args = [...rest];
     while (args[0] && args[0].startsWith("-")) args.splice(0, NODE_VALUES.includes(args[0]) ? 2 : 1);
     if (name === "yarn" && args[0] === "global") args.shift();
     const [sub, ...after] = args;
-    if (/^(i|install|add)$/.test(sub)) return remote(after, NODE_VALUES) || valuesOf(args, ["--registry"]).length ? `${name} ${sub}` : null;
+    if (/^(i|install|add)$/.test(sub)) return remote(after, NODE_VALUES) ? `${name} ${sub}` : null;
     if ((name === "npm" && /^(exec|x)$/.test(sub)) || (name !== "npm" && sub === "dlx") || (name === "bun" && sub === "x")) return runnerRemote(after, cwd) ? `${name} ${sub}` : null;
     return /^(create|init)$/.test(sub) && operands(after).length ? `${name} ${sub}` : null;
   }
@@ -162,7 +163,9 @@ function readsProgramFromStdin(name, args) {
   const shell = SHELL.test(name);
   if (shell && args.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return true;
   const inline = shell ? /^-[a-z]*c$|^-command$/i : /^-[A-Za-z]*[cem]$|^-p$|^--(eval|print)$/;
-  return !args.some((a) => inline.test(a)) && operands(args).every((w) => /^\/(dev\/stdin|dev\/fd\/0|proc\/self\/fd\/0)$/.test(w));
+  if (args.some((a) => inline.test(a))) return false;
+  const program = args.find((a) => a === "-" || operands([a]).length);
+  return program === undefined || /^(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/.test(program) || !operands(args).length;
 }
 
 /** The command text handed to a shell: bash -c "...", eval "...", iex "..." */
