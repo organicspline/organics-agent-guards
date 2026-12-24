@@ -19,6 +19,8 @@ const newCommand = () => ({
   texts: [],
 });
 
+const isEmpty = (command) => Object.values(command).every((list) => !list.length);
+
 /** How deep $(( is read both as arithmetic and as a command. Every level doubles the work. */
 const MAX_READINGS = 2;
 
@@ -140,7 +142,7 @@ function reader(source, powershell, level = 0) {
     const endCommand = () => {
       endWord();
       redirect = null;
-      if (Object.values(command).some((list) => list.length)) pipeline.push(command);
+      if (!isEmpty(command)) pipeline.push(command);
       command = newCommand();
     };
     const endPipeline = () => {
@@ -148,6 +150,8 @@ function reader(source, powershell, level = 0) {
       if (pipeline.length) pipelines.push(pipeline);
       pipeline = [];
     };
+    /** After `a |` the next command may stand on a later line. */
+    const pipeIsOpen = () => pipeline.length > 0 && word === null && isEmpty(command);
     /** Commands inside parentheses that are part of a word. Their text stays in the word. */
     const nested = (skip) => {
       const start = i;
@@ -189,11 +193,8 @@ function reader(source, powershell, level = 0) {
       } else if (c === "#" && word === null) match(/[^\n]*/y);
       else if (/[\n;&|]/.test(c) && !(c === "&" && next === ">")) {
         const [operator] = match(/&&|\|\||\|&|[^]/y);
-        if (operator === "|" || operator === "|&") {
-          endCommand();
-          if (!heredocs.length) match(/\s*/y); // the next command may stand on a new line
-          else if (match(/[ \t\r]*\n/y)) readBodies();
-        } else endPipeline();
+        if (operator === "|" || operator === "|&") endCommand();
+        else if (operator !== "\n" || !pipeIsOpen()) endPipeline();
         if (operator === "\n") readBodies();
       } else if (/[<>]/.test(c) && next === "(" && !powershell) nested(2);
       else if (/[<>&]/.test(c)) redirection();
