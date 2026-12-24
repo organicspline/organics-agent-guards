@@ -36,7 +36,7 @@ for (const [name, sample] of Object.entries(SAMPLES)) {
     report("off", `${name} is switched off in the settings`);
     continue;
   }
-  const run = spawnSync(process.execPath, [path.join(__dirname, "..", "guards", `${name}.js`)], { input: JSON.stringify({ ...sample, cwd: process.cwd() }), encoding: "utf8" });
+  const run = spawnSync(process.execPath, [path.join(__dirname, "..", "guards", `${name}.js`), "--settings", configPath()], { input: JSON.stringify({ ...sample, cwd: process.cwd() }), encoding: "utf8" });
   let decision;
   try {
     decision = JSON.parse(run.stdout).hookSpecificOutput.permissionDecision;

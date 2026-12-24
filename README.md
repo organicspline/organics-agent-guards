@@ -131,6 +131,7 @@ Settings inside a project folder are ignored on purpose. Otherwise a cloned repo
 - **desktop-control:** clicking and typing into a terminal that is already open. Close terminals and stay at the screen. Other desktop control servers are not covered.
 - **plain-dash:** text written through shell commands, and the agent's chat replies.
 - **repo-freshness:** changes that arrive on the remote during a session.
+- **repo-freshness** also uses the Git settings of the repository, as every `git fetch` does. Do not open a folder whose `.git` directory came from someone else.
 - **All:** the agent can edit the settings file if you let it write there.
 
 ## Tested with

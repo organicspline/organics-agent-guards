@@ -6,15 +6,24 @@
  * without an upstream, offline, or on any error.
  */
 const fs = require("fs");
+const os = require("os");
 const { spawnSync } = require("child_process");
 const path = require("path");
 const { loadConfig, section, list } = require("./lib/io");
 
 const FETCH_TIMEOUT_MS = 8000;
 
+function realPath(p) {
+  let real = path.resolve(p);
+  try {
+    real = fs.realpathSync.native(real);
+  } catch {}
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
 function check(cwd, options = {}) {
   const git = (args, timeout = 3000) => {
-    const run = spawnSync("git", ["-C", cwd, ...args], {
+    const run = spawnSync("git", ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${os.devNull}`, "-C", cwd, ...args], {
       encoding: "utf8",
       timeout,
       stdio: ["ignore", "pipe", "ignore"],
@@ -24,7 +33,7 @@ function check(cwd, options = {}) {
   };
 
   const root = git(["rev-parse", "--show-toplevel"]);
-  if (!root || list(options.ignoreRepos).some((r) => path.resolve(r) === path.resolve(root))) return null;
+  if (!root || list(options.ignoreRepos).some((r) => realPath(r) === realPath(root))) return null;
   const upstream = git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
   if (!upstream) return null;
   if (git(["fetch", "--quiet", "--no-recurse-submodules"], FETCH_TIMEOUT_MS) === null) return null;

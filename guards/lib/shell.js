@@ -6,22 +6,54 @@
  * See "What the guards do not catch" in the README.
  */
 
-const SHELL_READS_STDIN = /(^|[\s;&|(/])(sh|bash|zsh|dash|ksh)(\s+-\S+)*\s*$/;
+const SHELL_NAME = /(^|[\s;&|(/])(sh|bash|zsh|dash|ksh)(?=$|[\s;&|)<>])/;
 
-/** Removes heredoc bodies, which are data. A body fed to a shell is kept as commands. */
+/** True when the text ends inside a quoted string, where << has no meaning. */
+function endsInQuotes(text) {
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const top = stack[stack.length - 1];
+    if (top === "'") {
+      if (c === "'") stack.pop();
+    } else if (c === "\\") i++;
+    else if (c === "$" && text[i + 1] === "(") {
+      stack.push("(");
+      i++;
+    } else if (top === '"') {
+      if (c === '"') stack.pop();
+    } else if (c === '"' || c === "'") stack.push(c);
+    else if (c === "#" && /^$|\s/.test(text[i - 1] ?? "")) {
+      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
+    } else if (c === "(") stack.push("(");
+    else if (c === ")" && top === "(") stack.pop();
+  }
+  return /["']/.test(stack[stack.length - 1] || "");
+}
+
+/**
+ * Removes heredoc bodies, which are data. Two exceptions: a body on a line that starts a shell is
+ * kept as commands, and in a body with an unquoted delimiter the shell runs $(...) and `...`.
+ */
 function dropHeredocs(source) {
   const lines = source.split("\n");
   const out = [];
+  const after = [];
   for (let i = 0; i < lines.length; i++) {
     out.push(lines[i]);
     for (const m of lines[i].matchAll(/(?<!<)<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) {
       const end = lines.findIndex((l, n) => n > i && (m[1] ? l.replace(/^\t+/, "") : l) === m[3]);
       if (end === -1) continue;
-      if (SHELL_READS_STDIN.test(lines[i].slice(0, m.index))) out.push(...lines.slice(i + 1, end));
+      const before = [...out.slice(0, -1), lines[i].slice(0, m.index)].join("\n");
+      if (endsInQuotes(before)) continue;
+      const body = lines.slice(i + 1, end);
+      if (SHELL_NAME.test(lines[i])) out.push(...body);
+      else if (!m[2] && /\$\(|`/.test(body.join("\n"))) after.push(`: "${body.join("\n").replace(/"/g, '\\"')}"`);
       i = end;
+      break;
     }
   }
-  return out.join("\n");
+  return [...out, ...after].join("\n");
 }
 
 const dropHereStrings = (source) => source.replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n\1@/g, "''");

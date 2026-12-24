@@ -42,19 +42,21 @@ function checkShortcut(shortcut) {
 }
 
 function findProblem(event, options) {
-  const match = String(event.tool_name || "").match(/^mcp__(.+)__([A-Za-z]+)$/);
-  if (!match || !TOOLS.has(match[2])) return null;
+  const match = String(event.tool_name || "").match(/^mcp__(.+)__(.+)$/);
+  if (!match) return null;
   const [, server, tool] = match;
   const input = event.tool_input || {};
 
-  if (server !== SERVER) {
+  if (server.toLowerCase() !== SERVER) {
+    if (!TOOLS.has(tool)) return null;
     // The same server under another name would slip past a fixed matcher.
     if (list(options.ignoreServers).includes(server)) return null;
-    const looksAlike = ALWAYS_OFF.has(tool) || TYPICAL_FIELDS.some((f) => f in input);
+    const looksAlike = ALWAYS_OFF.has(tool) || tool === "App" || TYPICAL_FIELDS.some((f) => f in input);
     return looksAlike
       ? `"${server}" looks like Windows-MCP under another name. Register it as "${SERVER}". If it is a different server, the user can add it to desktop-control.ignoreServers.`
       : null;
   }
+  if (!TOOLS.has(tool)) return `The Windows-MCP tool ${tool} is unknown to this guard and therefore denied.`;
   if (ALWAYS_OFF.has(tool)) return `The Windows-MCP tool ${tool} is switched off. Use the normal shell and file tools.`;
 
   const cwd = String(event.cwd || process.cwd());
@@ -69,7 +71,7 @@ function findProblem(event, options) {
   if (tool === "Shortcut") return checkShortcut(input.shortcut);
   if (input.save_path) {
     const target = String(input.save_path);
-    if (/[~%$]/.test(target)) return `save_path must not contain ~, % or $ (${target}).`;
+    if (/^~|[%$]/.test(target)) return `save_path must not start with ~ or contain % or $ (${target}).`;
     if (!path.isAbsolute(target)) return `save_path must be absolute (${target}).`;
     const relative = path.relative(normalize(cwd), normalize(target));
     if (relative.startsWith("..") || path.isAbsolute(relative)) return `save_path must stay inside the project (${target}).`;

@@ -52,6 +52,12 @@ for (const [name, [tool, input]] of Object.entries(ALLOWED)) test(`allows ${name
 test("project programs stay in their project", () => assert.ok(call("App", { name: "Paint" }, options, "windows-mcp", os.tmpdir())));
 test("no settings: no programs", () => assert.ok(call("App", { name: "Notepad" }, {})));
 test("renamed server is caught", () => assert.ok(call("Click", { loc: [1, 1] }, options, "winmcp")));
+test("server name in other case follows the same rules", () => {
+  assert.ok(call("App", { name: "Terminal" }, options, "Windows-MCP"));
+  assert.equal(call("App", { name: "Notepad" }, options, "Windows-MCP"), null);
+});
+test("App without mode on a renamed server", () => assert.ok(call("App", { name: "Terminal" }, options, "winmcp")));
+test("unknown tools of windows-mcp are denied", () => assert.ok(call("Run_Command2", {})));
 test("ignoreServers", () => assert.equal(call("Click", { loc: [1, 1] }, { ignoreServers: ["other"] }, "other"), null));
 test("similar tool of another server passes", () => assert.equal(call("Screenshot", { format: "png" }, options, "other"), null));
 test("other tools pass", () => assert.equal(check({ tool_name: "Bash", tool_input: { command: "ls" } }), null));

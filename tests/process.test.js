@@ -14,10 +14,9 @@ const settings = path.join(dir, "settings.json");
 function run(guard, input, config) {
   if (config === undefined) fs.rmSync(settings, { force: true });
   else fs.writeFileSync(settings, typeof config === "string" ? config : JSON.stringify(config));
-  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "guards", `${guard}.js`)], {
+  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "guards", `${guard}.js`), "--settings", settings], {
     input: typeof input === "string" ? input : JSON.stringify(input),
     encoding: "utf8",
-    env: { ...process.env, AGENT_GUARDS_CONFIG: settings },
   });
   assert.equal(r.status, 0);
   assert.equal(r.stderr, "");
@@ -33,6 +32,20 @@ test("a settings file in the project has no effect", () => {
   fs.mkdirSync(path.join(dir, ".claude"), { recursive: true });
   fs.writeFileSync(path.join(dir, ".claude", "agent-guards.json"), JSON.stringify({ "untrusted-code": { enabled: false } }));
   assert.equal(decision(run("untrusted-code", clone)), "deny");
+});
+test("environment variables do not move the settings file", () => {
+  const { configPath } = require("../guards/lib/io");
+  const before = configPath();
+  const home = process.env.HOME;
+  process.env.HOME = dir;
+  process.env.AGENT_GUARDS_CONFIG = settings;
+  try {
+    assert.equal(configPath(), before);
+  } finally {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+    delete process.env.AGENT_GUARDS_CONFIG;
+  }
 });
 for (const guard of ["plain-dash", "untrusted-code"]) test(`${guard} lets broken input pass`, () => assert.equal(run(guard, "not json"), ""));
 test("desktop-control denies broken input", () => assert.equal(decision(run("desktop-control", "not json")), "deny"));

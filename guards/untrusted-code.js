@@ -22,7 +22,7 @@ const MAX_DEPTH = 4;
 const baseName = (word) => word.split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|ps1)$/, "");
 
 const isLocal = (word) =>
-  !/^[a-z+]+:\/\//i.test(word) &&
+  !/(?<!^file):\/\//i.test(word) &&
   !/^git@/.test(word) &&
   (/^(\.{1,2}|~)?([\\/]|$)/.test(word) || /^[A-Za-z]:[\\/]/.test(word) || /^(file|link|workspace):/.test(word) || /\.(whl|tgz|tar\.gz|zip)$/i.test(word));
 
@@ -46,12 +46,12 @@ function unwrap(words) {
   return { words: words.slice(i), reviewed };
 }
 
-/** First argument that is neither an option nor the value of one of `valueOptions`. */
+/** Arguments that are neither an option nor the value of one of `valueOptions`. */
 function operands(args, valueOptions = []) {
   const out = [];
   for (let i = 0; i < args.length; i++) {
-    if (valueOptions.includes(args[i])) i++;
-    else if (!args[i].startsWith("-") && !/^\d*[<>]/.test(args[i])) out.push(args[i]);
+    if (valueOptions.includes(args[i]) || /^(\d*|&)[<>]{1,2}$/.test(args[i])) i++;
+    else if (!args[i].startsWith("-") && !/^(\d*|&)[<>]/.test(args[i])) out.push(args[i]);
   }
   return out;
 }
@@ -61,9 +61,19 @@ const NODE_VALUES = ["--prefix", "--registry", "--filter", "-F", "-C", "--dir", 
 
 const remote = (args, valueOptions) => operands(args, valueOptions).some((w) => !isLocal(w));
 
+/** Values of an option, written as `--opt value`, `--opt=value` or `-ovalue`. */
+const valuesOf = (args, names) =>
+  args.flatMap((a, i) => {
+    if (names.includes(args[i - 1])) return [a];
+    const name = names.find((n) => (n.startsWith("--") ? a.startsWith(`${n}=`) : a.startsWith(n) && a.length > 2 && !a.startsWith("--")));
+    return name ? [a.slice(name.length).replace(/^=/, "")] : [];
+  });
+
 function pipRemote(args) {
-  const editable = args.some((a, i) => (args[i - 1] === "-e" || args[i - 1] === "--editable") && !isLocal(a));
-  return editable || operands(args, PIP_VALUES).some((w) => w !== "pip" && !isLocal(w));
+  if (valuesOf(args, ["-i", "--index-url", "--extra-index-url"]).length) return true;
+  if (valuesOf(args, ["-e", "--editable"]).some((v) => !isLocal(v) && /[:@]/.test(v))) return true;
+  if (valuesOf(args, ["-r", "--requirement", "-c", "--constraint"]).some((v) => /:\/\//.test(v))) return true;
+  return operands(args, PIP_VALUES).some((w) => w !== "pip" && !isLocal(w));
 }
 
 /** True when the project itself installed or declares the tool. */
@@ -126,7 +136,7 @@ function classify(words, cwd) {
     while (args[0] && args[0].startsWith("-")) args.splice(0, NODE_VALUES.includes(args[0]) ? 2 : 1);
     if (name === "yarn" && args[0] === "global") args.shift();
     const [sub, ...after] = args;
-    if (/^(i|install|add)$/.test(sub)) return remote(after, NODE_VALUES) ? `${name} ${sub}` : null;
+    if (/^(i|install|add)$/.test(sub)) return remote(after, NODE_VALUES) || valuesOf(args, ["--registry"]).length ? `${name} ${sub}` : null;
     if ((name === "npm" && /^(exec|x)$/.test(sub)) || (name !== "npm" && sub === "dlx") || (name === "bun" && sub === "x")) return runnerRemote(after, cwd) ? `${name} ${sub}` : null;
     return /^(create|init)$/.test(sub) && operands(after).length ? `${name} ${sub}` : null;
   }
@@ -152,7 +162,7 @@ function readsProgramFromStdin(name, args) {
   const shell = SHELL.test(name);
   if (shell && args.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return true;
   const inline = shell ? /^-[a-z]*c$|^-command$/i : /^-[A-Za-z]*[cem]$|^-p$|^--(eval|print)$/;
-  return !args.some((a) => inline.test(a)) && !operands(args).length;
+  return !args.some((a) => inline.test(a)) && operands(args).every((w) => /^\/(dev\/stdin|dev\/fd\/0|proc\/self\/fd\/0)$/.test(w));
 }
 
 /** The command text handed to a shell: bash -c "...", eval "...", iex "..." */

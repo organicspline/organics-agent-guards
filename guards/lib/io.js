@@ -3,9 +3,14 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-/** Settings are read from the user's own file only. A cloned repository must not be able to switch a guard off. */
+/**
+ * Settings are read from the user's own file only. A cloned repository must not be able to switch
+ * a guard off. Its .claude/settings.json can set environment variables, so neither a variable nor
+ * $HOME decides the path. `--settings <file>` is for tests and manual hook entries.
+ */
 function configPath() {
-  return process.env.AGENT_GUARDS_CONFIG || path.join(os.homedir(), ".claude", "agent-guards.json");
+  const at = process.argv.indexOf("--settings");
+  return at !== -1 && process.argv[at + 1] ? process.argv[at + 1] : path.join(os.userInfo().homedir, ".claude", "agent-guards.json");
 }
 
 /** Missing or broken settings mean "defaults", and every guard is on by default. */
