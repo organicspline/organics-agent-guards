@@ -1,0 +1,8 @@
+{
+  "name": "organics-agent-guards",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test", "doctor": "node scripts/doctor.js" }
+}

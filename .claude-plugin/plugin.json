@@ -1,0 +1,11 @@
+{
+  "name": "agent-guards",
+  "displayName": "Organics Agent Guards",
+  "version": "0.1.0",
+  "description": "Four small hooks for Claude Code: review foreign code before it is installed, limit desktop control, spot outdated repositories, keep typographic dashes out.",
+  "author": { "name": "organicspline", "url": "https://github.com/organicspline" },
+  "homepage": "https://github.com/organicspline/organics-agent-guards",
+  "repository": "https://github.com/organicspline/organics-agent-guards",
+  "license": "Apache-2.0",
+  "keywords": ["hooks", "guardrails", "supply-chain", "windows-mcp"]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "organics",
+  "owner": { "name": "organicspline" },
+  "description": "Organics tools for Claude Code",
+  "plugins": [{ "name": "agent-guards", "source": "./", "description": "Four small hooks that stop an agent before it does something you would not want." }]
+}
