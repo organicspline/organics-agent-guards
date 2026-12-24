@@ -150,8 +150,8 @@ function reader(source, powershell, level = 0) {
       if (pipeline.length) pipelines.push(pipeline);
       pipeline = [];
     };
-    /** After `a |` the next command may stand on a later line. */
-    const pipeIsOpen = () => pipeline.length > 0 && word === null && isEmpty(command);
+    /** Where reading goes on after `a |`: until something follows, a newline does not end the pipeline. */
+    let openPipe = false;
     /** Commands inside parentheses that are part of a word. Their text stays in the word. */
     const nested = (skip) => {
       const start = i;
@@ -183,6 +183,7 @@ function reader(source, powershell, level = 0) {
     while (i < source.length) {
       const c = source[i];
       const next = source[i + 1];
+      if (!/[\s#]/.test(c)) openPipe = false;
       if (c === "'") add(match(/'([^']*)'?/y)[1]);
       else if (c === '"') {
         i++;
@@ -193,8 +194,10 @@ function reader(source, powershell, level = 0) {
       } else if (c === "#" && word === null) match(/[^\n]*/y);
       else if (/[\n;&|]/.test(c) && !(c === "&" && next === ">")) {
         const [operator] = match(/&&|\|\||\|&|[^]/y);
-        if (operator === "|" || operator === "|&") endCommand();
-        else if (operator !== "\n" || !pipeIsOpen()) endPipeline();
+        if (operator === "|" || operator === "|&") {
+          endCommand();
+          openPipe = true;
+        } else if (operator !== "\n" || !openPipe) endPipeline();
         if (operator === "\n") readBodies();
       } else if (/[<>]/.test(c) && next === "(" && !powershell) nested(2);
       else if (/[<>&]/.test(c)) redirection();

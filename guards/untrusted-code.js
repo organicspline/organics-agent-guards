@@ -97,28 +97,28 @@ function ignoresRegistry(args) {
   return /^(run|test|publish|view|info|whoami|login)$/.test(args[i]);
 }
 
-const RUNNER_VALUES = ["-p", "--package", "-c", "--call", "--registry", "--cache", "--userconfig", "--prefix", "-w", "--workspace"];
-const RUNNER_FLAG = /^(-y|--yes|-q|--quiet|-s|--silent|--no|--no-install|--bun|--prefer-offline|--offline)$|=/;
+const RUNNER_VALUES = ["-c", "--call", "--cache", "--userconfig", "--prefix", "-w", "--workspace"];
+const RUNNER_FLAG = /^(-y|--yes|-q|--quiet|-s|--silent|--bun|--prefer-offline|--offline)$/;
+const OTHER_SOURCE = /^(-p|--package|--registry)(=|$)/;
 
 /**
  * Package runners such as npx: fine for tools of the project itself. Options after the tool belong
- * to the tool, except with npm exec, which reads its own options up to `--`. After an unknown option
- * the tool is uncertain, so all options count.
+ * to the tool, except with npm exec, which reads its own options up to `--`. An unknown option
+ * before the tool blocks, because the next word may be its value.
  */
-function runnerRemote(args, cwd, npmExec = false) {
+function runnerRemote(args, cwd, runner) {
   let at = 0;
-  let certain = !npmExec;
-  while (at < args.length && args[at].startsWith("-") && args[at] !== "--") {
-    const takesValue = RUNNER_VALUES.includes(args[at]);
-    if (!takesValue && !RUNNER_FLAG.test(args[at])) certain = false;
-    at += takesValue ? 2 : 1;
+  let offline = false;
+  for (; at < args.length && args[at].startsWith("-") && args[at] !== "--"; at++) {
+    if (args[at] === "--no" || args[at] === "--no-install") offline = true;
+    else if (/^np[mx]$/.test(runner) && RUNNER_VALUES.includes(args[at])) at++;
+    else if (!RUNNER_FLAG.test(args[at])) return true;
   }
+  if (offline) return false;
   const end = args.indexOf("--");
-  const own = certain ? args.slice(0, at) : args.slice(0, end === -1 ? undefined : end);
+  if (runner === "npm" && args.slice(0, end === -1 ? undefined : end).some((a) => OTHER_SOURCE.test(a))) return true;
   if (args[at] === "--") at++;
   const tool = args[at];
-  if (own.includes("--no-install") || own.includes("--no")) return false;
-  if (own.some((a) => /^(-p|--package)(=|$)/.test(a)) || valuesOf(own, ["--registry"]).length) return true;
   if (!tool || isLocal(tool)) return false;
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     if (/^[\w.-]+$/.test(tool) && belongsToProject(tool, dir)) return false;
@@ -157,7 +157,7 @@ function classify(words, cwd) {
     return rest[0] === "tool" && rest[1] === "run" ? classify(["uvx", ...rest.slice(2)], cwd) : null;
   }
 
-  if (name === "npx" || name === "bunx") return runnerRemote(rest, cwd) ? name : null;
+  if (name === "npx" || name === "bunx") return runnerRemote(rest, cwd, name) ? name : null;
   if (/^(npm|pnpm|yarn|bun)$/.test(name)) {
     if (valuesOf(rest, ["--registry"]).length && !ignoresRegistry(rest)) return `${name} with another registry`;
     const values = name === "pnpm" ? NODE_VALUES.filter((o) => o !== "-w") : NODE_VALUES;
@@ -166,7 +166,7 @@ function classify(words, cwd) {
     if (name === "yarn" && args[0] === "global") args.shift();
     const [sub, ...after] = args;
     if (/^(i|install|add)$/.test(sub)) return remote(after, values) ? `${name} ${sub}` : null;
-    if ((name === "npm" && /^(exec|x)$/.test(sub)) || (name !== "npm" && sub === "dlx") || (name === "bun" && sub === "x")) return runnerRemote(after, cwd, name === "npm") ? `${name} ${sub}` : null;
+    if ((name === "npm" && /^(exec|x)$/.test(sub)) || (name !== "npm" && sub === "dlx") || (name === "bun" && sub === "x")) return runnerRemote(after, cwd, name) ? `${name} ${sub}` : null;
     return /^(create|init)$/.test(sub) && operands(after).length ? `${name} ${sub}` : null;
   }
 

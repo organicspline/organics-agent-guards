@@ -15,6 +15,13 @@ test.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 const run = (command, tool_name = "Bash", options) => check({ tool_name, tool_input: { command }, cwd }, options);
 
 const BLOCKED = [
+  "npx --verbose some-tool --no-install",
+  "npm exec some-tool --no-install",
+  "pnpm dlx -w some-tool tsc",
+  "bunx -w some-tool tsc",
+  "npx --tag tsc evil",
+  "npm exec --tag tsc evil",
+  "env AGENT_GUARDS_REVIEWED=1 true | >f # x\ngit clone https://example.com/x/y",
   "npm exec tsc --package=evil",
   "npm x tsc -p evil",
   "npx --cache tsc -p evil tsc",
