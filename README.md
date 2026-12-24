@@ -136,7 +136,7 @@ Settings inside a project folder are ignored on purpose. Otherwise a cloned repo
 
 ## Tested with
 
-Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. This version was tested on macOS, the desktop guard only with simulated calls. Codex and other agents are not supported.
+Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. The desktop guard was only tested with simulated calls. Codex and other agents are not supported.
 
 **If you scan this repository:** pattern-based scanners report it as dangerous, because the tests and this README contain the commands that the guards stop.
 
