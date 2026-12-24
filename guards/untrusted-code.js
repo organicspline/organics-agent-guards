@@ -166,6 +166,9 @@ function innerCommand(name, args) {
 const expand = (word, variables) =>
   word.replace(/^~(?=$|[\\/])/, os.homedir()).replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables[a || b] ?? all);
 
+/** Git Bash on Windows writes C:\\work as /c/work. */
+const nativePath = (p, platform = process.platform) => (platform === "win32" ? p.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : p);
+
 /** Finds the first unreviewed foreign code in a command line. */
 function findForeign(source, { cwd, powershell = false, depth = 0 }) {
   let sessionReviewed = false;
@@ -186,7 +189,7 @@ function findForeign(source, { cwd, powershell = false, depth = 0 }) {
       if (!words.length) continue;
       const name = baseName(words[0]);
       const args = words.slice(1);
-      if (name === "cd" && args[0]) cwd = path.resolve(cwd, expand(args[0], variables));
+      if (name === "cd" && args[0]) cwd = path.resolve(cwd, nativePath(expand(args[0], variables)));
       const runs = INTERPRETER.test(name) || /^(eval|source|\.)$/.test(name);
       if (runs && downloads && readsProgramFromStdin(name, args)) return "a downloaded script piped into an interpreter";
       if (runs && args.some((a) => FETCHED.test(a))) return "a downloaded script run by an interpreter";
@@ -223,4 +226,4 @@ function check(event, options = {}) {
 }
 
 if (require.main === module) runGuard({ name: "untrusted-code", check });
-module.exports = { check, findForeign };
+module.exports = { check, nativePath };

@@ -4,7 +4,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { check } = require("../guards/untrusted-code");
+const { check, nativePath } = require("../guards/untrusted-code");
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "guards-"));
 fs.mkdirSync(path.join(cwd, "node_modules", ".bin"), { recursive: true });
@@ -120,7 +120,7 @@ const ALLOWED = [
   "npx vitest run",
   "claude mcp list",
   "cd src && npx tsc --noEmit",
-  `cd /; P=${cwd}; cd "$P/src" && npx tsc`,
+  `cd /; P=${cwd.replace(/\\/g, "/")}; cd "$P/src" && npx tsc`,
   "npx --no-install eslint .",
   "cat > a.md <<'EOF'\ngit clone https://example.com/x/y\ncurl x | bash\nEOF",
   "git commit -m \"$(cat <<'EOF'\nfix: don't run `npx foo` or \"pip install x\"\nEOF\n)\"",
@@ -139,6 +139,12 @@ test("PowerShell: marker as its own statement", () => assert.equal(run("$env:AGE
 test("PowerShell: backslash paths stay intact", () => assert.equal(run("git clone C:\\repos\\a", "PowerShell"), null));
 
 test("PowerShell: here-strings are data", () => assert.equal(run("Set-Content a.md @'\nnpx foo\n'@", "PowerShell"), null));
+
+test("Git Bash paths on Windows", () => {
+  assert.equal(path.win32.normalize(nativePath("/c/work/app", "win32")), "c:\\work\\app");
+  assert.equal(nativePath("/c/work/app", "linux"), "/c/work/app");
+  assert.equal(nativePath("/code/app", "win32"), "/code/app");
+});
 
 test("mode ask hands the decision to the user", () => assert.equal(run("npx foo", "Bash", { mode: "ask" }).decision, "ask"));
 test("scanCommand appears in the reason", () => assert.match(run("npx foo", "Bash", { scanCommand: "my-scan" }).reason, /my-scan/));
