@@ -50,8 +50,8 @@ function unwrap(words) {
 function operands(args, valueOptions = []) {
   const out = [];
   for (let i = 0; i < args.length; i++) {
-    if (valueOptions.includes(args[i]) || /^(\d*|&)[<>]{1,2}$/.test(args[i])) i++;
-    else if (!args[i].startsWith("-") && !/^(\d*|&)[<>]/.test(args[i])) out.push(args[i]);
+    if (valueOptions.includes(args[i])) i++;
+    else if (!args[i].startsWith("-")) out.push(args[i]);
   }
   return out;
 }
@@ -87,11 +87,22 @@ function belongsToProject(tool, dir) {
   }
 }
 
+/**
+ * True for subcommands that install nothing, so that --registry does no harm. After an option that is
+ * not known the subcommand is uncertain: in `npm --opt run install`, "run" may be a value.
+ */
+function ignoresRegistry(args) {
+  let i = 0;
+  while (/^-/.test(args[i]) && (NODE_VALUES.includes(args[i]) || /=|^(-s|--silent)$/.test(args[i]))) i += NODE_VALUES.includes(args[i]) ? 2 : 1;
+  return /^(run|test|publish|view|info|whoami|login)$/.test(args[i]);
+}
+
 /** Package runners such as npx: fine for tools of the project itself. */
-function runnerRemote(args, cwd, valueOptions = ["-p", "--package", "-c", "--call"]) {
+function runnerRemote(args, cwd, valueOptions = ["-p", "--package", "-c", "--call", "--registry"]) {
   if (args.includes("--no-install") || args.includes("--no")) return false;
   if (args.some((a) => /^(-p|--package)(=|$)/.test(a))) return true;
   const tool = operands(args, valueOptions)[0];
+  if (valuesOf(args.slice(0, tool ? args.indexOf(tool) : undefined), ["--registry"]).length) return true;
   if (!tool || isLocal(tool)) return false;
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     if (/^[\w.-]+$/.test(tool) && belongsToProject(tool, dir)) return false;
@@ -132,7 +143,7 @@ function classify(words, cwd) {
 
   if (name === "npx" || name === "bunx") return runnerRemote(rest, cwd) ? name : null;
   if (/^(npm|pnpm|yarn|bun)$/.test(name)) {
-    if (valuesOf(rest, ["--registry"]).length && !/^(run|test|publish|view|info|whoami|login)$/.test(operands(rest, NODE_VALUES)[0])) return `${name} with another registry`;
+    if (valuesOf(rest, ["--registry"]).length && !ignoresRegistry(rest)) return `${name} with another registry`;
     const args = [...rest];
     while (args[0] && args[0].startsWith("-")) args.splice(0, NODE_VALUES.includes(args[0]) ? 2 : 1);
     if (name === "yarn" && args[0] === "global") args.shift();
@@ -157,22 +168,41 @@ const POWERSHELL = /^(pwsh|powershell|iex|invoke-expression)$/;
 /** $(curl ...), <(curl ...), (irm ...) as an argument */
 const FETCHED = /^[$<]?\(\s*(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i;
 
-/** True when the interpreter takes its program from stdin. With -c, -e, -m or a file, stdin is only data. */
-function readsProgramFromStdin(name, args) {
-  if (/^(iex|invoke-expression)$/.test(name)) return true;
-  const shell = SHELL.test(name);
-  if (shell && args.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return true;
-  const inline = shell ? /^-[a-z]*c$|^-command$/i : /^-[A-Za-z]*[cem]$|^-p$|^--(eval|print)$/;
-  if (args.some((a) => inline.test(a))) return false;
-  const program = args.find((a) => a === "-" || operands([a]).length);
-  return program === undefined || /^(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/.test(program) || !operands(args).length;
-}
+const STDIN = /^(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
+/** Per interpreter: options that carry the program, and options that take the next word as their value. */
+const OPTIONS = [
+  [/^(sh|bash|zsh|dash|ksh|fish)$/, /^-[a-z]*c[a-z]*$/i, /^([-+][a-z]*o|--rcfile|--init-file)$/i],
+  [/^(pwsh|powershell)$/, /^-(c|command)$/i, /^-(executionpolicy|ep|ex|inputformat|outputformat|windowstyle|w|workingdirectory|wd|version)$/i],
+  [/^python/, /^-[a-z]*[cm]$/i, /^-[a-z]*[WX]$/],
+  [/^node$/, /^(-[a-z]*[ep]|--eval|--print)$|^--(eval|print)=/, /^(-[rC]|--(require|import|loader|experimental-loader|conditions|input-type))$/],
+  [/^(perl|ruby)$/, /^-[a-z0-9]*e$/i, /^-[Ir]$/],
+];
 
-/** The command text handed to a shell: bash -c "...", eval "...", iex "..." */
-function innerCommand(name, args) {
-  if (/^(eval|iex|invoke-expression)$/.test(name)) return args.join(" ");
-  const flag = args.findIndex((a) => /^-[a-z]*c$/i.test(a) || /^-command$/i.test(a));
-  return flag === -1 ? "" : args[flag + 1] || "";
+/**
+ * Finds out where an interpreter takes its program from: `text` holds a program given as an argument,
+ * `stdin` is true when it is read from there. The first word that is no option decides.
+ */
+function programOf(name, args) {
+  if (name === "eval") return { text: args.join(" ") };
+  if (/^(iex|invoke-expression)$/.test(name)) return { text: args.join(" "), stdin: true };
+  const [, inline, takesValue] = OPTIONS.find(([names]) => names.test(name)) || [];
+  const shell = SHELL.test(name);
+  let hasInline = false;
+  let i = 0;
+  for (; i < args.length && /^[-+]./.test(args[i]); i++) {
+    if (args[i] === "--") {
+      i++;
+      break;
+    }
+    if (inline?.test(args[i])) {
+      if (!shell) return {};
+      hasInline = true; // the program is the first word after all options: bash -c -e "..."
+    } else if (shell && !POWERSHELL.test(name) && /^-[a-z]*s[a-z]*$/.test(args[i])) return { stdin: true };
+    if (takesValue?.test(args[i])) i++;
+  }
+  if (POWERSHELL.test(name) && hasInline && args[i] !== "-") return { text: args.slice(i).join(" ") };
+  if (hasInline && !POWERSHELL.test(name)) return { text: args[i] || "" };
+  return { stdin: args[i] === undefined || STDIN.test(args[i]) };
 }
 
 /** Resolves ~ and variables set earlier in the same command, so that `cd` can be followed. */
@@ -182,36 +212,76 @@ const expand = (word, variables) =>
 /** Git Bash on Windows writes C:\\work as /c/work. */
 const nativePath = (p, platform = process.platform) => (platform === "win32" ? p.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : p);
 
+const NO_INPUT = { downloads: false, texts: [] };
+
+/** A command and everything in its subshell: all of it writes into the same pipe. */
+const withSubshell = (command) => [command, ...command.subshell.flat().flatMap(withSubshell)];
+
 /** Finds the first unreviewed foreign code in a command line. */
-function findForeign(source, { cwd, powershell = false, depth = 0 }) {
-  let sessionReviewed = false;
-  const variables = {};
-  for (const pipeline of parse(source, { powershell })) {
-    if (powershell && pipeline.length === 1 && pipeline[0].join("") === `$env:${MARKER}=1`) {
-      sessionReviewed = true;
+const findForeign = (source, scope) => foreignInPipelines(parse(source, { powershell: scope.powershell }), scope);
+
+/**
+ * `scope` holds cwd, variables, powershell, reviewed, depth and what arrives on stdin (input).
+ * It is copied, so a `cd` in a subshell, substitution or heredoc does not leak out.
+ */
+function foreignInPipelines(pipelines, outer) {
+  const scope = { ...outer, variables: { ...outer.variables } };
+  for (const pipeline of pipelines) {
+    const [{ words: first }] = pipeline;
+    if (scope.powershell && pipeline.length === 1 && first.join("") === `$env:${MARKER}=1`) {
+      scope.reviewed = true;
       continue;
     }
-    if (pipeline.length === 1 && pipeline[0].every((w) => ASSIGNMENT.test(w))) {
-      for (const w of pipeline[0]) variables[w.slice(0, w.indexOf("="))] = w.slice(w.indexOf("=") + 1);
+    if (pipeline.length === 1 && first.every((w) => ASSIGNMENT.test(w))) {
+      for (const w of first) scope.variables[w.slice(0, w.indexOf("="))] = w.slice(w.indexOf("=") + 1);
     }
-    const commands = pipeline.map(unwrap);
-    if (sessionReviewed || commands.some((c) => c.reviewed)) continue;
 
-    let downloads = false;
-    for (const { words } of commands) {
-      if (!words.length) continue;
-      const name = baseName(words[0]);
-      const args = words.slice(1);
-      if (name === "cd" && args[0]) cwd = path.resolve(cwd, nativePath(expand(args[0], variables)));
-      const runs = INTERPRETER.test(name) || /^(eval|source|\.)$/.test(name);
-      if (runs && downloads && readsProgramFromStdin(name, args)) return "a downloaded script piped into an interpreter";
-      if (runs && args.some((a) => FETCHED.test(a))) return "a downloaded script run by an interpreter";
-      if (DOWNLOADER.test(name)) downloads = true;
-
-      const inner = SHELL.test(name) && depth < MAX_DEPTH ? innerCommand(name, args) : "";
-      const hit = classify(words, cwd) || (inner && findForeign(inner, { cwd, powershell: POWERSHELL.test(name), depth: depth + 1 }));
+    const reviewed = scope.reviewed || pipeline.some((c) => unwrap(c.words).reviewed);
+    let input = scope.input;
+    for (const command of pipeline) {
+      for (const inner of command.substitutions) {
+        const hit = foreignInPipelines(inner, { ...scope, input: NO_INPUT });
+        if (hit) return hit;
+      }
+      const received = { ...input, texts: [...input.texts, ...command.texts] };
+      const hit = foreignInPipelines(command.subshell, { ...scope, input: reviewed ? NO_INPUT : received }) || (!reviewed && foreignInCommand(command, scope, received));
       if (hit) return hit;
+
+      const writers = withSubshell(command);
+      input = {
+        downloads: input.downloads || writers.some((c) => DOWNLOADER.test(baseName(unwrap(c.words).words[0] || ""))),
+        texts: [...input.texts, ...writers.flatMap((c) => c.texts)],
+      };
     }
+  }
+  return null;
+}
+
+/** Checks one command. A `cd` changes the cwd of the scope. */
+function foreignInCommand(command, scope, input) {
+  const { words } = unwrap(command.words);
+  if (!words.length) return null;
+  const name = baseName(words[0]);
+  const args = words.slice(1);
+  if (name === "cd" && args[0]) scope.cwd = path.resolve(scope.cwd, nativePath(expand(args[0], scope.variables)));
+
+  const program = INTERPRETER.test(name) || /^(eval|source|\.)$/.test(name) ? programOf(name, args) : null;
+  if (program?.stdin && input.downloads) return "a downloaded script piped into an interpreter";
+  if (program && [...args, ...(program.stdin ? command.inputs : [])].some((a) => FETCHED.test(a))) return "a downloaded script run by an interpreter";
+
+  const hit = classify(words, scope.cwd);
+  if (hit || scope.depth >= MAX_DEPTH) return hit;
+  const inside = { ...scope, depth: scope.depth + 1 };
+  if (SHELL.test(name) && program.text) {
+    const inner = findForeign(program.text, { ...inside, input, powershell: POWERSHELL.test(name) });
+    if (inner) return inner;
+  }
+  // The shell may also stand further back, as in `ssh host bash`.
+  const at = input.texts.length ? words.findIndex((w) => SHELL.test(baseName(w))) : -1;
+  if (at === -1 || !programOf(baseName(words[at]), words.slice(at + 1)).stdin) return null;
+  for (const text of input.texts) {
+    const inner = findForeign(text, { ...inside, input: NO_INPUT, powershell: POWERSHELL.test(baseName(words[at])) });
+    if (inner) return inner;
   }
   return null;
 }
@@ -219,7 +289,14 @@ function findForeign(source, { cwd, powershell = false, depth = 0 }) {
 function check(event, options = {}) {
   if (event.tool_name !== "Bash" && event.tool_name !== "PowerShell") return null;
   const powershell = event.tool_name === "PowerShell";
-  const what = findForeign(String((event.tool_input || {}).command || ""), { cwd: event.cwd || process.cwd(), powershell });
+  const what = findForeign(String((event.tool_input || {}).command || ""), {
+    cwd: event.cwd || process.cwd(),
+    powershell,
+    variables: {},
+    reviewed: false,
+    depth: 0,
+    input: NO_INPUT,
+  });
   if (!what) return null;
 
   if (options.mode === "ask") {

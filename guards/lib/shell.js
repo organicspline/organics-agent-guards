@@ -1,184 +1,226 @@
 "use strict";
 
 /**
- * Reads a command line into pipelines -> commands -> words, respecting quotes.
+ * Reads a command line into pipelines of commands, respecting quotes, comments and heredocs.
  * Not a full shell: variables, aliases and functions are not resolved.
  * See "What the guards do not catch" in the README.
  */
 
-const SHELL_NAME = /(^|[\s;&|(/])(sh|bash|zsh|dash|ksh)(?=$|[\s;&|)<>])/;
+const newCommand = () => ({
+  /** Program and arguments, without redirects. */
+  words: [],
+  /** One list of pipelines for each $(...), <(...) and `...`, also those in a heredoc body. */
+  substitutions: [],
+  /** Pipelines of a ( ... ) at this place. */
+  subshell: [],
+  /** Targets of < and <<<. */
+  inputs: [],
+  /** Heredoc bodies and here-strings on stdin. */
+  texts: [],
+});
 
-/** True when the text ends inside a string, a comment or arithmetic, where << starts no heredoc. */
-function endsAsData(text) {
-  const stack = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    const top = stack[stack.length - 1];
-    if (top === "'") {
-      if (c === "'") stack.pop();
-    } else if (c === "\\") i++;
-    else if (c === "$" && text[i + 1] === "(") {
-      if (text[i + 2] === "(") {
-        stack.push("((");
-        i += 2;
-        continue;
-      }
-      stack.push("(");
-      i++;
-    } else if (top === '"') {
-      if (c === '"') stack.pop();
-    } else if (c === '"' || c === "'") stack.push(c);
-    else if (c === "#" && /^$|\s/.test(text[i - 1] ?? "")) {
-      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
-      if (i + 1 >= text.length) return true;
-    } else if (c === ")" && top === "((") {
-      if (text[i + 1] === ")") {
-        stack.pop();
-        i++;
-      }
-    } else if (c === "(") stack.push("(");
-    else if (c === ")" && top === "(") stack.pop();
-  }
-  return /["']|\(\(/.test(stack[stack.length - 1] || "");
-}
-
-/**
- * Takes heredoc bodies out of the source, because they are data. Two exceptions, each read on its
- * own: a body on a line that starts a shell holds commands, and in a body with an unquoted
- * delimiter the shell runs $(...) and `...`.
- */
-function readWithHeredocs(source) {
-  const lines = source.split("\n");
-  const out = [];
-  const pipelines = [];
-  for (let i = 0; i < lines.length; i++) {
-    out.push(lines[i]);
-    for (const m of lines[i].matchAll(/(?<!<)<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) {
-      const end = lines.findIndex((l, n) => n > i && (m[1] ? l.replace(/^\t+/, "") : l) === m[3]);
-      if (end === -1) continue;
-      const before = [...out.slice(0, -1), lines[i].slice(0, m.index)].join("\n");
-      if (endsAsData(before)) continue;
-      const body = lines.slice(i + 1, end);
-      if (SHELL_NAME.test(lines[i])) pipelines.push(...readWithHeredocs(body.join("\n")));
-      else if (!m[2]) pipelines.push(...read(body.join("\n"), false, HEREDOC).slice(0, -1));
-      i = end;
-      break;
-    }
-  }
-  return [...read(out.join("\n"), false), ...pipelines];
-}
+/** How deep $(( is read both as arithmetic and as a command. Every level doubles the work. */
+const MAX_READINGS = 2;
 
 const dropHereStrings = (source) => source.replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n\1@/g, "''");
 
-/** Index of the parenthesis that closes the one at `open`. */
-function closing(source, open) {
-  let depth = 0;
-  let quote = null;
-  for (let i = open; i < source.length; i++) {
-    const c = source[i];
-    if (quote) {
-      if (c === "\\" && quote === '"') i++;
-      else if (c === quote) quote = null;
-    } else if (c === "\\") i++;
-    else if (c === "'" || c === '"') quote = c;
-    else if (c === "(") depth++;
-    else if (c === ")" && --depth === 0) return i;
-  }
-  return source.length;
-}
-
-/** Quote state for heredoc text: only substitutions count. The text itself becomes the last pipeline. */
-const HEREDOC = "heredoc";
-
-function read(source, powershell, quote = null) {
-  const pipelines = [];
-  let pipeline = [];
-  let words = [];
-  let word = null;
+function reader(source, powershell, level = 0) {
   const escape = powershell ? "`" : "\\";
+  /** Heredocs that were announced with << and whose body starts after the next newline. */
+  let heredocs = [];
+  let i = 0;
 
-  const add = (text) => (word = (word ?? "") + text);
-  const endWord = () => {
-    if (word !== null) words.push(word);
-    word = null;
-  };
-  const endCommand = () => {
-    endWord();
-    if (words.length) pipeline.push(words);
-    words = [];
-  };
-  const endPipeline = () => {
-    endCommand();
-    if (pipeline.length) pipelines.push(pipeline);
-    pipeline = [];
-  };
-  /** Commands inside $(...), <(...) or `...` run too. Their text also stays in the word. */
-  const nested = (open, close) => {
-    const text = source.slice(open + 1, close);
-    pipelines.push(...read(text, powershell));
-    add(`(${text})`);
-    return close;
-  };
-  const backtick = (i) => {
-    const end = source.indexOf("`", i + 1);
-    return nested(i, end === -1 ? source.length : end);
+  const match = (sticky) => {
+    sticky.lastIndex = i;
+    const found = sticky.exec(source);
+    if (found) i += found[0].length;
+    return found;
   };
 
-  for (let i = 0; i < source.length; i++) {
-    const c = source[i];
-    const next = source[i + 1];
-
-    if (quote) {
-      if (c === quote) quote = null;
-      else if (quote === "'") add(c);
-      else if (c === escape && next !== undefined && (powershell || '"\\$`\n'.includes(next))) {
-        if (next !== "\n") add(next);
-        i++;
-      } else if (c === "$" && next === "(") {
-        add(c);
-        i = nested(i + 1, closing(source, i + 1));
-      } else if (c === "`") i = backtick(i);
-      else add(c);
-      continue;
+  /** Reads $(...), `...` or arithmetic. Returns its text for the word, null when there is none. */
+  function substitution(found) {
+    const start = i;
+    if (source[i] === "`") {
+      const text = match(/`((?:\\[^]|[^`\\])*)`?/y)[1].replace(/\\([`\\$])/g, "$1");
+      found.push(reader(text, powershell, level).commands());
+      return `(${text})`;
     }
+    if (source.startsWith("$((", i) && arithmetic(3, "))", found)) return source.slice(start, i);
+    if (source.startsWith("$[", i) && arithmetic(2, "]", found)) return source.slice(start, i);
+    if (!source.startsWith("$(", i)) return null;
+    i += 2;
+    found.push(commands(")"));
+    return source.slice(start, i);
+  }
 
-    if (c === "'" || c === '"') {
-      quote = c;
-      add("");
-    } else if (c === escape && next !== undefined) {
-      if (next === "\r" && source[i + 2] === "\n") i++;
-      else if (next !== "\n") add(next);
-      i++;
-    } else if (c === "#" && word === null) {
-      while (i + 1 < source.length && source[i + 1] !== "\n") i++;
-    } else if (c === "\n" || c === ";") endPipeline();
-    else if (c === "&") {
-      if (next === "&") {
-        endPipeline();
+  /**
+   * Reads arithmetic, where < and # are operators. Returns false and stays in place when the
+   * parentheses do not fit, as in $((cmd); cmd). What fits is read as commands as well.
+   */
+  function arithmetic(skip, close, found) {
+    if (powershell || level >= MAX_READINGS) return false;
+    const start = i;
+    const announced = [...heredocs];
+    const inside = [];
+    i += skip;
+    level++;
+    const fits = expansions(close, inside) !== null;
+    if (fits) {
+      found.push(...inside);
+      if (close === "))") found.push(reader(source.slice(start + skip - 1, i - 1), false, level).commands());
+    } else {
+      i = start;
+      heredocs = announced;
+    }
+    level--;
+    return fits;
+  }
+
+  /** Reads text in which only substitutions count, up to `close` or the end: "...", heredocs, arithmetic. */
+  function expansions(close, found) {
+    const open = { "))": "(", "]": "[" }[close];
+    const escaped = powershell ? /[^]/ : close === '"' ? /["\\$`\n]/ : /[\\$`\n]/;
+    let depth = 0;
+    let text = "";
+    while (i < source.length) {
+      const c = source[i];
+      const next = source[i + 1];
+      if (close && c === close[0] && depth-- === 0) {
+        if (!source.startsWith(close, i)) return null;
+        i += close.length;
+        return text;
+      }
+      if (c === open) depth++;
+      if (c === escape && next !== undefined && escaped.test(next)) {
+        if (next !== "\n") text += next;
+        i += 2;
+        continue;
+      }
+      const inner = substitution(found);
+      text += inner ?? c;
+      if (inner === null) i++;
+    }
+    return open ? null : text;
+  }
+
+  /** Takes the announced heredoc bodies out of the source. Without an end line it is no heredoc. */
+  function readBodies() {
+    const announced = heredocs;
+    heredocs = [];
+    for (const { command, onStdin, indented, delimiter, literal } of announced) {
+      const raw = source.slice(i).split("\n");
+      const lines = indented ? raw.map((l) => l.replace(/^\t+/, "")) : raw;
+      const end = lines.indexOf(delimiter);
+      if (end === -1) continue;
+      i += raw.slice(0, end + 1).join("\n").length + 1;
+      const body = lines.slice(0, end).join("\n");
+      const text = literal ? body : reader(body, false, level).expansions(null, command.substitutions);
+      if (onStdin) command.texts.push(text);
+    }
+  }
+
+  /** Reads commands up to `close` or the end. */
+  function commands(close) {
+    const pipelines = [];
+    let pipeline = [];
+    let command = newCommand();
+    let word = null;
+    let redirect = null;
+
+    const add = (text) => (word = (word ?? "") + text);
+    const endWord = () => {
+      if (word === null) return;
+      if (!redirect) command.words.push(word);
+      else if (redirect.onStdin) {
+        command.inputs.push(word);
+        if (redirect.operator === "<<<") command.texts.push(word);
+      }
+      word = redirect = null;
+    };
+    const endCommand = () => {
+      endWord();
+      redirect = null;
+      if (Object.values(command).some((list) => list.length)) pipeline.push(command);
+      command = newCommand();
+    };
+    const endPipeline = () => {
+      endCommand();
+      if (pipeline.length) pipelines.push(pipeline);
+      pipeline = [];
+    };
+    /** Commands inside parentheses that are part of a word. Their text stays in the word. */
+    const nested = (skip) => {
+      const start = i;
+      i += skip;
+      command.substitutions.push(commands(")"));
+      add(source.slice(start, i));
+    };
+    const redirection = () => {
+      const [operator] = match(/&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>]/y);
+      const descriptor = /^\d+$/.test(word) ? word : null;
+      if (descriptor) word = null;
+      endWord();
+      const onStdin = operator[0] === "<" && (descriptor ?? "0") === "0";
+      if (!/^<<-?$/.test(operator)) {
+        redirect = { operator, onStdin };
+        return;
+      }
+      const delimiter = match(/[ \t]*((?:\\.|'[^']*'|"[^"]*"|[^\s;&|()<>'"\\])+)/y)?.[1];
+      if (!delimiter) return;
+      heredocs.push({
+        command,
+        onStdin,
+        indented: operator === "<<-",
+        delimiter: delimiter.replace(/\\(.)|['"]/g, "$1"),
+        literal: /['"\\]/.test(delimiter),
+      });
+    };
+
+    while (i < source.length) {
+      const c = source[i];
+      const next = source[i + 1];
+      if (c === "'") add(match(/'([^']*)'?/y)[1]);
+      else if (c === '"') {
         i++;
-      } else if (next === ">" || /[<>]$/.test(word || "")) add(c);
-      else endPipeline();
-    } else if (c === "|") {
-      if (next === "|") {
+        add(expansions('"', command.substitutions));
+      } else if (c === escape && next !== undefined) {
+        i++;
+        if (!match(/\r?\n/y)) add(source[i++]);
+      } else if (c === "#" && word === null) match(/[^\n]*/y);
+      else if (/[\n;&|]/.test(c) && !(c === "&" && next === ">")) {
+        const [operator] = match(/&&|\|\||\|&|[^]/y);
+        if (operator === "|" || operator === "|&") endCommand();
+        else endPipeline();
+        if (operator === "\n") readBodies();
+      } else if (/[<>]/.test(c) && next === "(" && !powershell) nested(2);
+      else if (/[<>&]/.test(c)) redirection();
+      else if (c === "(" && powershell && command.words.length) nested(1);
+      else if (c === "(") {
+        if (word !== null || command.words.length) endPipeline();
+        if (next === "(" && arithmetic(2, "))", command.substitutions)) continue;
+        i++;
+        command.subshell.push(...commands(")"));
+      } else if (c === ")") {
+        i++;
+        if (close) break;
         endPipeline();
+      } else if (/\s/.test(c)) {
+        endWord();
         i++;
       } else {
-        if (next === "&") i++;
-        endCommand();
+        const inner = substitution(command.substitutions);
+        add(inner ?? c);
+        if (inner === null) i++;
       }
-    } else if (c === "(" && (/[$<>]$/.test(word || "") || (powershell && words.length))) {
-      i = nested(i, closing(source, i));
-    } else if (c === "(" || c === ")") endPipeline();
-    else if (c === "`") i = backtick(i);
-    else if (/\s/.test(c)) endWord();
-    else add(c);
+    }
+    endPipeline();
+    return pipelines;
   }
-  endPipeline();
-  return pipelines;
+
+  return { commands, expansions };
 }
 
-function parse(source, { powershell = false } = {}) {
-  return powershell ? read(dropHereStrings(source), true) : readWithHeredocs(source);
-}
+/** Returns a list of pipelines, each a list of commands as in newCommand(). */
+const parse = (source, { powershell = false } = {}) => reader(powershell ? dropHereStrings(source) : source, powershell).commands();
 
 module.exports = { parse };

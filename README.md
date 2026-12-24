@@ -71,7 +71,7 @@ Review it before it lands on this machine.
 3. After the review, repeat the command as: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
-**Stops:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, installs by name with pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem and go, package runners such as `npx`, `uvx` and `pnpm dlx`, `claude plugin install`, `claude mcp add`, and downloads that go straight into an interpreter. It also looks into `bash -c "..."`, `$(...)` and subshells.
+**Stops:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, installs by name with pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem and go, package runners such as `npx`, `uvx` and `pnpm dlx`, `claude plugin install`, `claude mcp add`, and downloads that go straight into an interpreter. It also looks into `bash -c "..."`, `$(...)`, subshells and heredocs that feed a shell.
 
 **Lets through:** `npm install` and `pip install -r requirements.txt` for what your project already declares, local paths, `npx` for tools of your own project, and commands that only appear as text, such as in a commit message.
 
@@ -127,7 +127,7 @@ Settings inside a project folder are ignored on purpose. Otherwise a cloned repo
 
 ## What the guards do not catch
 
-- **untrusted-code:** a download that is saved first and started later, commands in variables, aliases, scripts and `xargs`, system package managers (brew, apt, winget), Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
+- **untrusted-code:** a download that is saved first and started later, commands in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, a pipe whose next command stands on a new line, `case` inside a quoted `$(...)`, `$'...'` with an escaped quote, system package managers (brew, apt, winget), Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
 - **desktop-control:** clicking and typing into a terminal that is already open. Close terminals and stay at the screen. Other desktop control servers are not covered.
 - **plain-dash:** text written through shell commands, and the agent's chat replies.
 - **repo-freshness:** changes that arrive on the remote during a session.
