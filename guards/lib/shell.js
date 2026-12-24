@@ -189,13 +189,20 @@ function reader(source, powershell, level = 0) {
       } else if (c === "#" && word === null) match(/[^\n]*/y);
       else if (/[\n;&|]/.test(c) && !(c === "&" && next === ">")) {
         const [operator] = match(/&&|\|\||\|&|[^]/y);
-        if (operator === "|" || operator === "|&") endCommand();
-        else endPipeline();
+        if (operator === "|" || operator === "|&") {
+          endCommand();
+          if (!heredocs.length) match(/\s*/y); // the next command may stand on a new line
+          else if (match(/[ \t\r]*\n/y)) readBodies();
+        } else endPipeline();
         if (operator === "\n") readBodies();
       } else if (/[<>]/.test(c) && next === "(" && !powershell) nested(2);
       else if (/[<>&]/.test(c)) redirection();
       else if (c === "(" && powershell && command.words.length) nested(1);
-      else if (c === "(") {
+      else if (c === "(" && !powershell && /^\w+\+?=$/.test(word)) {
+        // An array is data, except for the substitutions in it.
+        i++;
+        command.substitutions.push(...commands(")").flat().flatMap((inner) => inner.substitutions));
+      } else if (c === "(") {
         if (word !== null || command.words.length) endPipeline();
         if (next === "(" && arithmetic(2, "))", command.substitutions)) continue;
         i++;

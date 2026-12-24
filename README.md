@@ -127,7 +127,7 @@ Settings inside a project folder are ignored on purpose. Otherwise a cloned repo
 
 ## What the guards do not catch
 
-- **untrusted-code:** a download that is saved first and started later, commands in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, a pipe whose next command stands on a new line, `case` inside a quoted `$(...)`, `$'...'` with an escaped quote, system package managers (brew, apt, winget), Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
+- **untrusted-code:** a download that is saved first and started later, commands in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, `case` inside a quoted `$(...)`, `$'...'` with an escaped quote, system package managers (brew, apt, winget), Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
 - **desktop-control:** clicking and typing into a terminal that is already open. Close terminals and stay at the screen. Other desktop control servers are not covered.
 - **plain-dash:** text written through shell commands, and the agent's chat replies.
 - **repo-freshness:** changes that arrive on the remote during a session.

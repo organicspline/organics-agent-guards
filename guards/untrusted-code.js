@@ -99,10 +99,10 @@ function ignoresRegistry(args) {
 
 /** Package runners such as npx: fine for tools of the project itself. */
 function runnerRemote(args, cwd, valueOptions = ["-p", "--package", "-c", "--call", "--registry"]) {
-  if (args.includes("--no-install") || args.includes("--no")) return false;
-  if (args.some((a) => /^(-p|--package)(=|$)/.test(a))) return true;
   const tool = operands(args, valueOptions)[0];
-  if (valuesOf(args.slice(0, tool ? args.indexOf(tool) : undefined), ["--registry"]).length) return true;
+  const own = tool ? args.slice(0, args.indexOf(tool)) : args; // what follows belongs to the tool
+  if (own.includes("--no-install") || own.includes("--no")) return false;
+  if (own.some((a) => /^(-p|--package)(=|$)/.test(a)) || valuesOf(own, ["--registry"]).length) return true;
   if (!tool || isLocal(tool)) return false;
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     if (/^[\w.-]+$/.test(tool) && belongsToProject(tool, dir)) return false;
@@ -145,7 +145,7 @@ function classify(words, cwd) {
   if (/^(npm|pnpm|yarn|bun)$/.test(name)) {
     if (valuesOf(rest, ["--registry"]).length && !ignoresRegistry(rest)) return `${name} with another registry`;
     const args = [...rest];
-    while (args[0] && args[0].startsWith("-")) args.splice(0, NODE_VALUES.includes(args[0]) ? 2 : 1);
+    while (args[0] && args[0].startsWith("-")) args.splice(0, NODE_VALUES.includes(args[0]) && !(name === "pnpm" && args[0] === "-w") ? 2 : 1);
     if (name === "yarn" && args[0] === "global") args.shift();
     const [sub, ...after] = args;
     if (/^(i|install|add)$/.test(sub)) return remote(after, NODE_VALUES) ? `${name} ${sub}` : null;
