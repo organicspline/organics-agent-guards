@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" width="96" alt="">
+
 # Organics Agent Guards
 
 Four small hooks for Claude Code. They stop the agent *before* it does something you would not want, and tell it what to do instead.
