@@ -2,6 +2,8 @@
 
 # Organics Agent Guards
 
+English | [Deutsch](README.de.md) | [Español](README.es.md)
+
 Four small hooks for Claude Code. They stop the agent *before* it does something you would not want, and tell it what to do instead.
 
 ![Claude Code is asked to clone a repository, the untrusted-code guard stops the command](docs/demo.png)
@@ -56,10 +58,24 @@ Review and copy the `guards` folder to a place of your choice, for example `~/.c
 }
 ```
 
-The matchers of the other guards are in [`hooks/hooks.json`](hooks/hooks.json). To remove it, delete the entry and the folder.
+The matchers of the other guards are in [`hooks/hooks.json`](hooks/hooks.json). To remove a guard, delete its entry. If no entry is left, delete the folder too.
 </details>
 
-## The guards
+## Use
+
+After the installation the guards work by themselves. When one of them steps in, the agent sees the reason and what to do instead.
+
+### Example
+
+In a copy of this repository you can see what a guard answers, without Claude Code and without running the command in the file:
+
+```text
+node guards/untrusted-code.js < examples/git-clone.json
+```
+
+In PowerShell: `Get-Content examples/git-clone.json | node guards/untrusted-code.js`
+
+With the default settings the answer contains `"permissionDecision":"deny"` and the text that the agent gets. With a harmless command in the file, such as `git status`, the guard prints nothing.
 
 ### untrusted-code
 
@@ -96,7 +112,7 @@ It runs `git fetch` and never pulls, merges or changes files. The fetch may dela
 
 Checks only the text being written, so old dashes in a file do not block an edit. Skips generated folders, lock files and unknown file types.
 
-## Settings
+### Settings
 
 `~/.claude/agent-guards.json`. All entries are optional:
 
@@ -127,7 +143,9 @@ Settings inside a project folder are ignored on purpose. Otherwise a cloned repo
 
 **Check your installation:** `node scripts/doctor.js` in a copy of this repository, or ask `/agent-guards:setup`.
 
-## What the guards do not catch
+## Limits
+
+This is what the guards do not catch:
 
 - **untrusted-code:** a download that is saved first and started later, commands in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, `case` inside a quoted `$(...)`, `$'...'` with an escaped quote, system package managers (brew, apt, winget), Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
 - **desktop-control:** clicking and typing into a terminal that is already open. Close terminals and stay at the screen. Other desktop control servers are not covered.
@@ -135,8 +153,9 @@ Settings inside a project folder are ignored on purpose. Otherwise a cloned repo
 - **repo-freshness:** changes that arrive on the remote during a session.
 - **repo-freshness** also uses the Git settings of the repository, as every `git fetch` does. Do not open a folder whose `.git` directory came from someone else.
 - **All:** the agent can edit the settings file if you let it write there.
+- **Translations:** an AI model wrote the German and Spanish README. No native speaker has checked them yet. If they differ, the English text counts.
 
-## Tested with
+### Tested with
 
 Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. The desktop guard was only tested with simulated calls. Codex and other agents are not supported.
 

@@ -26,6 +26,11 @@ const decision = (out) => (out ? JSON.parse(out).hookSpecificOutput.permissionDe
 const clone = { tool_name: "Bash", tool_input: { command: "git clone https://example.com/x/y" }, cwd: dir };
 
 test("denies with valid hook JSON", () => assert.equal(decision(run("untrusted-code", clone)), "deny"));
+test("the example in the README is stopped", () => {
+  const example = fs.readFileSync(path.join(__dirname, "..", "examples", "git-clone.json"), "utf8");
+  assert.equal(decision(run("untrusted-code", example)), "deny");
+  assert.equal(run("untrusted-code", example.replace(/git clone[^"]*/, "git status")), "");
+});
 test("enabled: false switches a guard off", () => assert.equal(run("untrusted-code", clone, { "untrusted-code": { enabled: false } }), ""));
 test("broken settings keep the guard on", () => assert.equal(decision(run("untrusted-code", clone, "{oops")), "deny"));
 test("a settings file in the project has no effect", () => {
