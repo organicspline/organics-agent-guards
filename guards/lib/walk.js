@@ -155,21 +155,27 @@ function single(command, { pipeline, index, received }, scope, visit) {
   return first(received, (t) => pipelines(parse(t, { powershell: power }), copy(scope, { depth: scope.depth + 1, powershell: power, texts: [] }), visit));
 }
 
+/** pushd and popd as in bash: +N counts from the top of the stack, -N from its end, -n does not change the folder. */
+function turnStack(name, args, scope) {
+  const all = [scope.cwd, ...scope.stack];
+  const stay = args.includes("-n");
+  const nth = args.find((a) => /^[+-]\d+$/.test(a));
+  const at = nth ? (nth[0] === "+" ? Number(nth) : all.length - 1 + Number(nth)) : null;
+  const to = args.find((a) => !/^(-n|[+-]\d+|--)$/.test(a));
+  let next = all;
+  if (name === "popd") next = all.filter((_, i) => i !== (at ?? (stay ? 1 : 0)));
+  else if (to) next = stay ? [all[0], join(all[0], to), ...all.slice(1)] : [join(all[0], to), ...all];
+  else if (at !== null) next = [...all.slice(at), ...all.slice(0, at)];
+  else if (all.length > 1) next = [all[1], all[0], ...all.slice(2)];
+  if (!next.length || (at !== null && (at < 0 || at >= all.length))) return;
+  scope.before = scope.cwd;
+  [scope.cwd, scope.stack] = [next[0], next.slice(1)];
+}
+
 /** Follows cd, `cd -`, pushd and popd. */
 function changeFolder(name, args, scope) {
   const before = scope.cwd;
-  const turn = /^(pushd|popd)$/.test(name) && !scope.powershell ? args.find((a) => /^(-n|[+-]\d+)$/.test(a)) : null;
-  if (turn === "-n") return;
-  if (name === "pushd" && !scope.powershell && (turn || !args.length)) {
-    // pushd without a folder swaps the two on top, +N and -N turn the whole stack.
-    const all = [before, ...scope.stack];
-    const by = turn ? (turn[0] === "+" ? Number(turn) : all.length - 1 + Number(turn)) : 1;
-    if (!(by > 0 && by < all.length)) return;
-    const next = turn ? [...all.slice(by), ...all.slice(0, by)] : [all[1], all[0], ...all.slice(2)];
-    [scope.cwd, scope.before, scope.stack] = [next[0], before, next.slice(1)];
-    return;
-  }
-  if (name === "popd" && turn && !/^[+-]0$/.test(turn)) return; // removes one further down, stays here
+  if (/^(pushd|popd)$/.test(name) && !scope.powershell) return turnStack(name, args, scope);
   if (/^(popd|pop-location)$/.test(name)) {
     if (!scope.stack.length) return;
     scope.cwd = scope.stack[0];

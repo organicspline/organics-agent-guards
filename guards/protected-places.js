@@ -127,6 +127,22 @@ function pathOperands(name, args) {
   return /^(rg|ag|ack|grep|egrep|fgrep|fd)$/.test(name) ? words.slice(1) : words;
 }
 
+/** Reads from left to right: positions of the free arguments, and of the value of -Destination (-1: none). */
+function copyArguments(args, takesValue) {
+  const free = [];
+  let target = -1;
+  let onlyFree = false;
+  for (let i = 0; i < args.length; i++) {
+    if (onlyFree || !args[i].startsWith("-")) free.push(i);
+    else if (args[i] === "--") onlyFree = true;
+    else if (takesValue.test(args[i])) {
+      if (/^-destination$/i.test(args[i])) target = i + 1;
+      i++;
+    }
+  }
+  return { free, target };
+}
+
 function onlyReads({ name, args, powershell }, where) {
   if (READERS.has(name)) return !args.some((a) => READERS.get(name).test(a));
   if (name === "uniq" || name === "xxd") return !args.some((a) => /^-[a-z]*r/.test(a)) && args.filter((a) => !a.startsWith("-")).length < 2;
@@ -137,10 +153,12 @@ function onlyReads({ name, args, powershell }, where) {
     return GIT_READS.test(args[i]) && !args.some((a) => /^--(output(=|$)|ext-diff|textconv|filters)|^-O/.test(a));
   }
   const isIn = (i) => where[i] === "inside";
+  // A target such as "$DIR" that cannot be resolved may be in the place.
+  const isKnown = (i) => i < args.length && !/[$`]|^\(|^-/.test(args[i]);
   if (powershell && COPY_CMDLET.test(name)) {
     if (args.some((a) => a.startsWith("-") && !COPY_CMDLET_OPTIONS.test(a))) return false;
-    const target = args.findIndex((a) => /^-destination$/i.test(a));
-    if (target !== -1) return target + 1 < args.length && !isIn(target + 1);
+    const { target, free } = copyArguments(args, /^-(literalpath|path|filter|exclude|include|destination)$/i);
+    if (target !== -1) return free.length < 2 && isKnown(target) && !isIn(target);
     // Without -Destination the values of other options could be taken for it: the place must come first.
     const inside = args.map((a, i) => (a.startsWith("-") ? null : isIn(i))).filter((x) => x !== null);
     const outside = inside.indexOf(false);
@@ -148,8 +166,8 @@ function onlyReads({ name, args, powershell }, where) {
   }
   if (!powershell && Object.hasOwn(COPY_OPTIONS, name)) {
     if (args.some((a) => a.startsWith("-") && !COPY_OPTIONS[name].test(a))) return false;
-    const paths = args.map((a, i) => i).filter((i) => !args[i].startsWith("-") && !/^--(exclude|include|info)$/.test(args[i - 1] ?? ""));
-    return paths.length > 1 && !isIn(paths.at(-1)); // the target comes last
+    const { free } = copyArguments(args, /^--(exclude|include|info)$/);
+    return free.length > 1 && isKnown(free.at(-1)) && !isIn(free.at(-1)); // the target comes last
   }
   return false;
 }
