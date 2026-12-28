@@ -65,7 +65,7 @@ const assign = (scope, name, values) => (scope.variables[name.toLowerCase()] = v
  * command only starts a shell whose program is visited separately. Stops at the first truthy result.
  */
 function walk(source, { cwd, powershell = false }, visit) {
-  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), depth: 0, texts: [] }, visit);
+  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: cwd, stack: [], depth: 0, texts: [] }, visit);
 }
 
 const copy = (scope, changes) => ({ ...scope, variables: Object.assign(Object.create(null), scope.variables), ...changes });
@@ -138,10 +138,7 @@ function single(command, { pipeline, index, received }, scope, visit) {
   if (values) assign(scope, values[0], args);
   if (!name) for (const w of assignments) assign(scope, w.slice(0, w.indexOf("=")), expand(w.slice(w.indexOf("=") + 1), scope));
   for (const w of declared) assign(scope, w.slice(0, w.indexOf("=")), [w.slice(w.indexOf("=") + 1)]);
-  if (CD.test(name)) {
-    const to = args.find((a) => !/^(-.*|\/d)$/i.test(a));
-    if (to) scope.cwd = join(scope.cwd, to);
-  }
+  changeFolder(name, args, scope);
 
   if (text !== null) {
     const inner = pipelines(parse(text, { powershell: POWERSHELL.test(name) }), copy(scope, { depth: scope.depth + 1, powershell: POWERSHELL.test(name), texts: [] }), visit);
@@ -155,11 +152,28 @@ function single(command, { pipeline, index, received }, scope, visit) {
   return first(received, (t) => pipelines(parse(t, { powershell: power }), copy(scope, { depth: scope.depth + 1, powershell: power, texts: [] }), visit));
 }
 
+/** Follows cd, `cd -`, pushd and popd. */
+function changeFolder(name, args, scope) {
+  const before = scope.cwd;
+  if (/^(popd|pop-location)$/.test(name)) {
+    if (!scope.stack.length) return;
+    scope.cwd = scope.stack[0];
+    scope.stack = scope.stack.slice(1);
+  } else if (CD.test(name)) {
+    const to = args.find((a) => a === "-" || !/^(-.*|\/d)$/i.test(a));
+    if (to === "-") scope.cwd = scope.before;
+    else if (to) scope.cwd = join(before, to);
+    else if (name === "cd" && !scope.powershell) scope.cwd = os.homedir();
+    if (/^push/.test(name)) scope.stack = [before, ...scope.stack];
+  } else return;
+  scope.before = before;
+}
+
 /** `eval "cd x"` changes the directory and the variables of the caller. */
 function pipelinesKeepScope(text, scope) {
   for (const [command] of parse(text)) {
     const { words, assignments } = unwrap(command.words);
-    if (CD.test(words[0]) && words[1]) scope.cwd = join(scope.cwd, expand(words[1], scope)[0]);
+    changeFolder(words[0], words.slice(1).flatMap((w) => expand(w, scope)), scope);
     if (!words.length) for (const w of assignments) assign(scope, w.slice(0, w.indexOf("=")), expand(w.slice(w.indexOf("=") + 1), scope));
   }
 }
@@ -168,4 +182,4 @@ const ABSOLUTE = /^([\\/]|[A-Za-z]:)/;
 /** Joins without touching the disk and without losing a drive or server that this system does not know. */
 const join = (cwd, to) => (ABSOLUTE.test(to) ? nativePath(to) : `${cwd.replace(/[\\/]+$/, "")}/${to}`);
 
-module.exports = { walk, join, CD };
+module.exports = { walk, join, braces, CD };

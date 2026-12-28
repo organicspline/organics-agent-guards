@@ -94,6 +94,11 @@ const BLOCKED = [
   "ls 'R:/' | head",
   "git -C '../Team Share/jobs' status",
   "git clone 'R:/repo'",
+  "git commit -F 'R:/message.txt'",
+  "gh release upload v1 'R:/a.zip'",
+  "gh pr create --title x --body-file 'R:/a.md'",
+  "cd ../other && cd - && cd '../Team Share' && cat jobs/a/plan.txt",
+  "pushd '../Team Share'; pushd ../work; popd; cat jobs/a/plan.txt",
   ...(links ? ["cat link/a/plan.txt", "ls link", "cat link/../jobs/a/plan.txt", "cd link && ls"] : []),
   ...(process.platform === "win32" ? ["ls /r/", "cat /r/clients/a.txt"] : []),
 ];
@@ -115,6 +120,10 @@ const ALLOWED = [
   "echo 'see R:/a.txt'",
   "git commit -m 'Explain R:\\\\clients and //nas/projects'",
   "gh pr create --title x --body 'the files in R:/clients'",
+  "git commit -am 'see R:/clients' && git push",
+  "git commit --message='see R:/clients'",
+  "gh release create v1 --notes 'see R:/clients' dist/a.zip",
+  "cd '../Team' ; cd - ; ls",
   "cat > notes.md <<'EOF'\nThe files are in R:\\clients\nEOF",
   "sed -i 's/error:/warning:/' a.txt",
   "grep -r plan .",
@@ -212,6 +221,7 @@ const WRITES = [
   "git -C 'R:/repo' diff --output=x",
   "echo 'R:/a.txt' | xargs rm",
   "exec 3<> 'R:/a.txt'",
+  "cd 'R:/repo' && git commit -m x",
 ];
 for (const command of WRITES) test(`read-only stops: ${show(command)}`, () => assert.equal(readOnly(command), "deny"));
 
@@ -247,9 +257,14 @@ test("file tools", () => {
     ["Grep", { pattern: "x", path: share }],
     ["Grep", { pattern: "x", path: dir }],
     ["mcp__files__read_file", { path: file }],
+    ["mcp__files__read_file", { path: "../Team Share/jobs/a/plan.txt" }],
+    ["mcp__files__read_file", { path: `${D}/work/../Team Share/jobs` }],
+    ["mcp__files__search_files", { path: dir }],
     ["mcp__blender__execute_code", { code: "bpy.ops.wm.open_mainfile(filepath='R:/a.blend')" }],
   ]) assert.equal(tool(name, input), "deny", `${name} ${JSON.stringify(input)}`);
   assert.equal(tool("Read", { file_path: path.join(work, "a.txt") }), null);
+  assert.equal(tool("mcp__files__read_file", { path: path.join(work, "a.txt") }), null);
+  assert.equal(tool("mcp__web__open", { url: "https://nas/projects" }), null);
   assert.equal(tool("Write", { file_path: path.join(work, "a.md"), content: "see R:\\a.txt" }), null);
   assert.equal(tool("Grep", { pattern: "R:/", path: work }), null);
   assert.equal(tool("Read", { file_path: file }, "read-only"), null);
@@ -262,6 +277,9 @@ test("a session that runs inside a protected place", () => {
   assert.equal(run(`cd "${D}/work" && ls`, { cwd: share }), null);
   assert.equal(readOnly("ls", { cwd: share }), null);
   assert.equal(readOnly("touch x", { cwd: share }), "deny");
+});
+test("cd without a folder goes home", () => {
+  assert.equal(run("cd && cat 'Private Files/a'", { places: ["~/Private Files"] }), "deny");
 });
 test("modes: per place, ask, and a typo counts as block", () => {
   const places = [{ path: "R:\\", mode: "read-only" }, { path: "S:\\", mode: "ask" }, { path: "T:\\", mode: "readonly" }, "U:\\"];

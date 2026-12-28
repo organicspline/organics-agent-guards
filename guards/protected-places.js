@@ -51,9 +51,18 @@ const RECURSIVE = /^(find|fd|rg|ag|ack|tree|du|tar|zip|7z|rsync|ditto|robocopy|x
 const NEEDS_FLAG = /^(grep|egrep|fgrep|ls|cp|copy-item|cpi|get-childitem|gci|dir)$/;
 const FLAG = /^-(\w*[rR]\w*|-recursive|-dereference-recursive)$|^\/s$/;
 
-/** Text for people, not for a program. A path in it is no access. */
-const isTalk = ({ name, args, pipeline }) =>
-  pipeline.length === 1 && (/^(echo|printf|write-output|write-host)$/.test(name) || (name === "git" && /^(commit|tag)$/.test(args[0])) || (name === "gh" && /^(pr|issue|release)$/.test(args[0])));
+const PROSE = {
+  git: /^(-[a-zA-Z]*m|--message)$/,
+  gh: /^(-t|--title|-b|--body|-n|--notes|-c|--comment)$/,
+};
+
+/** The arguments without text for people, such as a commit message. A path in it is no access. */
+function withoutTalk({ name, args, pipeline }) {
+  if (pipeline.length === 1 && /^(echo|printf|write-output|write-host)$/.test(name)) return [];
+  const option = (name === "git" && /^(commit|tag|merge|stash|notes)$/.test(args[0])) || (name === "gh" && /^(pr|issue|release)$/.test(args[0])) ? PROSE[name] : null;
+  if (!option) return args;
+  return args.filter((a, i) => !option.test(args[i - 1] ?? "") && !(a.startsWith("--") && a.includes("=") && option.test(a.slice(0, a.indexOf("=")))));
+}
 
 const nameOf = (command) => baseName(unwrap(command.words).words[0] || "");
 
@@ -62,14 +71,15 @@ const textsMatter = ({ pipeline, name }) => pipeline.some((c) => INTERPRETER.tes
 
 /** What a command does with the place: null, or a short text. */
 function touches(place, visited, readOnly) {
-  const { name, args, cwd, redirects, inputs, texts, command, powershell } = visited;
+  const { name, cwd, redirects, inputs, texts, command, powershell } = visited;
+  const args = withoutTalk(visited);
   const at = (word) => locate(word, place, cwd);
 
   for (const { operator, target } of redirects) {
     if (operator !== "<" && at(target) === "inside") return "writes into it";
     if (operator === "<" && !readOnly && at(target) === "inside") return "reads from it";
   }
-  if (isTalk(visited)) return null;
+  const talks = visited.args.length > 0 && !args.length;
 
   const where = args.map(at);
   const programText = (command.texts.length || texts.length) && textsMatter(visited) && texts.some((t) => mentions(t, place) || t.split(/\s+/).slice(0, 200).some((w) => /[\\/]/.test(w) && at(w) === "inside"));
@@ -77,7 +87,7 @@ function touches(place, visited, readOnly) {
   // <(find ...) and <<< "path" hand over names. A plain `<` only reads.
   const named = inputs.some((w) => (/^[$<]?\(/.test(w) || command.texts.includes(w)) && mentions(w, place));
   const programItself = !visited.isValue && /[\\/]/.test(visited.raw[0] || "") && at(visited.program) === "inside";
-  const standing = locate(".", place, cwd) === "inside" && !CD.test(name) && !visited.isValue && name !== "";
+  const standing = locate(".", place, cwd) === "inside" && !CD.test(name) && !visited.isValue && !talks && name !== "";
 
   const parent = where.includes("parent") || (locate(".", place, cwd) === "parent" && !pathOperands(name, args).length);
   const recursive = RECURSIVE.test(name) || (NEEDS_FLAG.test(name) && args.some((a) => FLAG.test(a) || /^-rec/i.test(a)));
@@ -93,7 +103,7 @@ function touches(place, visited, readOnly) {
   if (!(inPlace || named || programText || programItself || standing)) return null;
   if (visited.isValue && !programItself) return null; // the use of the variable counts
   if (visited.inShell && !inPlace) return null; // the commands inside are visited one by one
-  const reader = onlyReads(visited, where, standing);
+  const reader = onlyReads({ name, args }, where, standing);
   if (!reader) return "may change it";
   if (powershell && /\.\w+\s*\(|::/.test(args.join(" "))) return "may change it";
   return null;
@@ -133,7 +143,7 @@ function pipesOn(place, visited, seen) {
     const fine = READERS.has(name) ? onlyReads(visited, [], false) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a)));
     if (!fine) return "may change it";
   }
-  if (seen.from < 0 && !isTalk(visited) && (visited.args.some((w) => locate(w, place, visited.cwd) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) seen.from = index;
+  if (seen.from < 0 && (withoutTalk(visited).some((w) => locate(w, place, visited.cwd) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) seen.from = index;
   return null;
 }
 
@@ -182,7 +192,15 @@ function inspect(event, place, cwd) {
     if (found.includes("inside")) return PATH_TOOLS[tool] === "reads" ? "reads from it" : "writes into it";
     return found[0] === "parent" && tool === "Grep" ? "searches a folder above it" : found.includes("parent") && tool === "Glob" && /\*\*/.test(input.pattern) ? "searches a folder above it" : null;
   }
-  if (tool.startsWith("mcp__")) return strings(input).some((t) => mentions(t, place)) ? "names it" : null;
+  if (tool.startsWith("mcp__")) {
+    const goesDown = /search|find|tree|move|rename|delete|remove/i.test(tool);
+    for (const text of strings(input)) {
+      const found = mentions(text, place) ? "inside" : /[\\/]|^\.+$/.test(text) && text.length < 1024 ? locate(text, place, cwd) : null;
+      if (found === "inside") return "names it";
+      if (found === "parent" && goesDown) return "works on a folder above it";
+    }
+    return null;
+  }
   return null;
 }
 
