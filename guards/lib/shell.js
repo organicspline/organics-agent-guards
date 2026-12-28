@@ -17,6 +17,8 @@ const newCommand = () => ({
   inputs: [],
   /** Heredoc bodies and here-strings on stdin. */
   texts: [],
+  /** Every redirect to or from a file, as { operator, target }. Not >&1 and heredocs. */
+  redirects: [],
 });
 
 const isEmpty = (command) => Object.values(command).every((list) => !list.length);
@@ -133,9 +135,13 @@ function reader(source, powershell, level = 0) {
     const endWord = () => {
       if (word === null) return;
       if (!redirect) command.words.push(word);
-      else if (redirect.onStdin) {
-        command.inputs.push(word);
-        if (redirect.operator === "<<<") command.texts.push(word);
+      else {
+        if (redirect.onStdin) {
+          command.inputs.push(word);
+          if (redirect.operator === "<<<") command.texts.push(word);
+        }
+        const copiesDescriptor = redirect.operator.endsWith("&") && /^(\d*-?)$/.test(word);
+        if (redirect.operator !== "<<<" && !copiesDescriptor) command.redirects.push({ operator: redirect.operator, target: word });
       }
       word = redirect = null;
     };

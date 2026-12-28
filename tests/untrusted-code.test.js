@@ -4,7 +4,8 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { check, nativePath } = require("../guards/untrusted-code");
+const { check } = require("../guards/untrusted-code");
+const { nativePath } = require("../guards/lib/command");
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "guards-"));
 fs.mkdirSync(path.join(cwd, "node_modules", ".bin"), { recursive: true });
