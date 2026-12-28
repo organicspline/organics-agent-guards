@@ -114,7 +114,7 @@ test("the doctor names every setting that has no effect", () => {
 });
 test("the doctor accepts the settings from the README", () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-  const example = readme.split("### Settings")[1].match(/```json\n([\s\S]*?)```/)[1];
+  const example = readme.split("### Settings")[1].match(/```json\r?\n([\s\S]*?)```/)[1];
   const r = doctor(JSON.parse(example));
   assert.equal(r.status, 0);
   assert.doesNotMatch(r.stdout, /^warn .*setting/m);
