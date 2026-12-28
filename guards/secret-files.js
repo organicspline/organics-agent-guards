@@ -47,13 +47,8 @@ function clean(p) {
 
 /** file:///a%20b?x as a path */
 function fromUrl(word) {
-  const url = /^file:\/\/(?:localhost)?([^?#]*)/i.exec(word);
-  if (!url) return word;
-  try {
-    return decodeURIComponent(url[1]);
-  } catch {
-    return url[1];
-  }
+  const url = /^file:(?:\/\/[^/]*)?(\/[^?#]*)/i.exec(word);
+  return url ? url[1].replace(/%([0-9a-f]{2})/gi, (all, code) => String.fromCharCode(parseInt(code, 16))) : word;
 }
 
 /** allowPaths names whole folders or files: "fixtures" is not "my-fixtures". */
@@ -97,8 +92,8 @@ const GREPS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack)$/;
 const VALUES = {
   grep: ["-A", "-B", "-C", "-m", "-e", "-f", "-d", "-D", "--context", "--after-context", "--before-context", "--max-count", "--include", "--exclude", "--exclude-dir", "--label"],
   rg: ["-A", "-B", "-C", "-m", "-e", "-f", "-g", "-t", "-T", "-j", "-M", "-E", "-r", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--max-columns", "--context", "--after-context", "--before-context", "--threads", "--color", "--colors", "--sort", "--max-depth", "--replace"],
-  ag: ["-A", "-B", "-C", "-m", "-G", "-p", "-W", "--ignore", "--ignore-dir", "--depth"],
-  ack: ["-A", "-B", "-C", "-m", "-t", "-T", "--type", "--ignore-dir", "--ignore-file"],
+  ag: ["-m", "-G", "-p", "-W", "--ignore", "--ignore-dir", "--depth", "--file-search-regex"],
+  ack: ["-m", "-t", "-T", "--type", "--ignore-dir", "--ignore-file"],
   awk: ["-F", "-v", "-f"],
   jq: ["--indent", "-f", "-L"],
   sed: ["-e", "-f"],
@@ -144,6 +139,14 @@ function onlyNames(name, args) {
   return flags.some((a) => /o|^--only-matching$/.test(a)) && flags.every((a) => /^-[oEhi]+$|^--only-matching$/.test(a)) && /^\^(\[[A-Za-z0-9_-]+\][*+]?){1,2}=$/.test(args.find((a) => !a.startsWith("-")) || "");
 }
 
+function matches(pattern, text) {
+  try {
+    return new RegExp(pattern).test(text);
+  } catch {
+    return true;
+  }
+}
+
 function filesOf(name, args) {
   if (!SEARCHERS.test(name)) return args.filter((a) => !a.startsWith("-") || a.includes("=")).flatMap((a) => (/^-|^if=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : [a]));
   if (/^(select-string|sls)$/.test(name)) {
@@ -153,12 +156,14 @@ function filesOf(name, args) {
     return [...args.filter((a, i) => isPath(args[i - 1])), ...(args.some(isPattern) ? free : free.slice(1))];
   }
   // jq --arg name value holds no file, --rawfile name file does.
-  const words = args.filter((a, i) => !(name === "jq" && (/^--(arg|argjson|rawfile|slurpfile)$/.test(args[i - 1] ?? "") || /^--(arg|argjson)$/.test(args[i - 2] ?? ""))));
-  const files = operands(words, valuesOf(name));
-  if (name === "jq") files.unshift(...args.filter((a, i) => /^--(rawfile|slurpfile)$/.test(args[i - 2] ?? "")).flatMap((f) => (words.splice(words.indexOf(f), 1), files.splice(files.indexOf(f), 1), [])));
+  const jqValue = (i, option) => name === "jq" && (option.test(args[i - 1] ?? "") || option.test(args[i - 2] ?? ""));
+  // In ag and ack the number after -A, -B and -C may be missing.
+  const isNumber = (i) => /^(ag|ack)$/.test(name) && /^-[ABC]$/.test(args[i - 1] ?? "") && /^\d+$/.test(args[i]);
+  const files = operands(args.filter((a, i) => !jqValue(i, /^--(arg|argjson|rawfile|slurpfile)$/) && !isNumber(i)), valuesOf(name));
   if (name === "yq" && /^(eval|e|eval-all|ea)$/.test(files[0])) files.shift();
   if (!args.some((a) => SCRIPT_OPTION.test(a))) files.shift();
   if (name === "jq") files.push(...args.filter((a, i) => /^--(rawfile|slurpfile)$/.test(args[i - 2] ?? "")));
+  if (name === "ag") args.forEach((a, i) => /^(-G|--file-search-regex)$/.test(args[i - 1] ?? "") && files.push(...TYPICAL.filter((n) => matches(a, n))));
   // rg -g '.env*' and grep --include=.env choose the file by its name
   args.forEach((a, i) => {
     const value = /^--(?:i?glob|include)=(.*)$/.exec(a)?.[1] ?? (/^(-g|--i?glob|--include)$/.test(a) ? args[i + 1] : null);
@@ -211,7 +216,7 @@ function leaks(visited, options, pipelineSecrets) {
     // -d @file, -F name=@file;type=x, -F name=<file, --data-urlencode name@file, -T file, file:///...
     return find(
       args.flatMap((a, i) => [
-        ...a.split(/[@<]/).slice(1).flatMap((part) => part.split(/[;,]/)).map((part) => part.replace(/^"|"$/g, "")),
+        ...a.split(/[@<]/).slice(1).flatMap((part) => part.split(/[;,]/)).map((part) => part.trim().replace(/^"|"$/g, "").trim()),
         ...(/^(-T|--upload-file|--post-file|--body-file)$/.test(args[i - 1]) ? [a] : []),
         ...(/^(-T.|--(upload|post|body)-file=)/.test(a) ? [a.replace(/^-T|^[^=]*=/, "")] : []),
         ...(/^file:/i.test(a) ? [a] : []),
@@ -248,7 +253,7 @@ function check(event, options = {}) {
     });
   } else if (event.tool_name === "Read") hit = secretIn(String(input.file_path || ""), cwd, options);
   else if (event.tool_name === "Grep" && input.output_mode === "content") {
-    hit = secretIn(String(input.path || ""), cwd, options) || String(input.glob || "").split(/\s+|,(?![^{]*\})/).flatMap(braces).map((g) => secretIn(g, String(input.path || cwd), options)).find(Boolean);
+    hit = secretIn(String(input.path || ""), cwd, options) || braces(String(input.glob || "")).flatMap((g) => [g, ...g.split(/[\s,]+/)]).map((g) => secretIn(g, String(input.path || cwd), options)).find(Boolean);
   }
   if (!hit) return null;
   if (options.mode === "ask") return { decision: "ask", reason: `This would show the agent the content of ${hit} or send it away. Files like this usually hold passwords or keys.` };

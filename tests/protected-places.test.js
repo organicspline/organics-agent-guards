@@ -99,6 +99,8 @@ const BLOCKED = [
   "git -C '../Team Share/jobs' status",
   "git clone 'R:/repo'",
   "git commit -F 'R:/message.txt'",
+  "cd '../Team Share' && pushd -n /tmp && cat jobs/a/plan.txt",
+  "pushd '../Team Share'; pushd /tmp; pushd +1; cat jobs/a/plan.txt",
   "git -C 'R:/repo' commit -m x",
   "pushd '../Team Share' && pushd ../work && pushd && cat jobs/a/plan.txt",
   "gh release upload v1 'R:/a.zip'",
@@ -156,6 +158,7 @@ const POWERSHELL_BLOCKED = [
   "Copy-Item a.txt R:\\",
   "New-PSDrive -Name X -PSProvider FileSystem -Root \\\\nas\\projects",
   "'x' | Out-File R:\\a.txt",
+  "Push-Location ../work; Set-Location '../Team Share'; Push-Location; Get-Content jobs/a/plan.txt",
   "@'\nimport os; os.listdir('R:/')\n'@ | python",
 ];
 for (const command of POWERSHELL_BLOCKED) test(`block stops in PowerShell: ${show(command)}`, () => assert.equal(run(command, { tool: "PowerShell" }), "deny"));
@@ -326,7 +329,7 @@ test("the home folder in all its spellings", () => {
   assert.equal(run("Get-Content \"$env:USERPROFILE\\Private Files\\a\"", { places, tool: "PowerShell" }), "deny");
   assert.equal(run("cat ~/Private/a", { places }), null);
 });
-test("MCP tools with a link as a plain name", { skip: !links }, () => assert.equal(tool("mcp__files__read_file", { path: "link" }), "deny"));
+test("MCP tools with a link as a plain name", { skip: !links }, () => assert.equal(tool("mcp__files__read_file", { files: [{ path: "link" }] }), "deny"));
 test("a listed link protects its target too", { skip: !links }, () => {
   assert.equal(run(`cat "${S}/a/plan.txt"`, { places: [path.join(work, "link")] }), "deny");
 });

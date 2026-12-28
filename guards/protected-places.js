@@ -188,6 +188,12 @@ function strings(value, depth = 0) {
   return value && typeof value === "object" && depth < 8 ? Object.values(value).flatMap((v) => strings(v, depth + 1)) : [];
 }
 
+/** Texts under a key that carries a path, at any level: { files: [{ path: "x" }] } */
+function pathValues(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth >= 8) return [];
+  return Object.entries(value).flatMap(([key, v]) => (/path|file|dir|folder|source|src|dest|target|root|uri/i.test(key) ? strings(v) : pathValues(v, depth + 1)));
+}
+
 function inspect(event, place, cwd) {
   const input = event.tool_input || {};
   const tool = String(event.tool_name || "");
@@ -213,7 +219,7 @@ function inspect(event, place, cwd) {
   }
   if (tool.startsWith("mcp__")) {
     const goesDown = /search|find|tree|grep|glob|copy|move|rename|delete|remove|zip|archive/i.test(tool);
-    const named = new Set(Object.entries(input).flatMap(([key, value]) => (/path|file|dir|folder|source|src|dest|target|root|uri/i.test(key) ? strings(value) : [])));
+    const named = new Set(pathValues(input));
     for (const text of strings(input)) {
       const found = mentions(text, place) ? "inside" : (named.has(text) || /[\\/]|^\.+$/.test(text)) && text.length < 1024 ? locate(text, place, cwd) : null;
       if (found === "inside") return "names it";

@@ -158,6 +158,18 @@ function single(command, { pipeline, index, received }, scope, visit) {
 /** Follows cd, `cd -`, pushd and popd. */
 function changeFolder(name, args, scope) {
   const before = scope.cwd;
+  const turn = /^(pushd|popd)$/.test(name) && !scope.powershell ? args.find((a) => /^(-n|[+-]\d+)$/.test(a)) : null;
+  if (turn === "-n") return;
+  if (name === "pushd" && !scope.powershell && (turn || !args.length)) {
+    // pushd without a folder swaps the two on top, +N and -N turn the whole stack.
+    const all = [before, ...scope.stack];
+    const by = turn ? (turn[0] === "+" ? Number(turn) : all.length - 1 + Number(turn)) : 1;
+    if (!(by > 0 && by < all.length)) return;
+    const next = turn ? [...all.slice(by), ...all.slice(0, by)] : [all[1], all[0], ...all.slice(2)];
+    [scope.cwd, scope.before, scope.stack] = [next[0], before, next.slice(1)];
+    return;
+  }
+  if (name === "popd" && turn && !/^[+-]0$/.test(turn)) return; // removes one further down, stays here
   if (/^(popd|pop-location)$/.test(name)) {
     if (!scope.stack.length) return;
     scope.cwd = scope.stack[0];
@@ -167,11 +179,6 @@ function changeFolder(name, args, scope) {
     if (to === "-") scope.cwd = scope.before;
     else if (to) scope.cwd = join(before, to);
     else if (name === "cd" && !scope.powershell) scope.cwd = os.homedir();
-    else if (/^push/.test(name) && scope.stack.length) {
-      // Without a folder pushd swaps the two on top.
-      scope.cwd = scope.stack[0];
-      scope.stack = scope.stack.slice(1);
-    }
     if (/^push/.test(name)) scope.stack = [before, ...scope.stack];
   } else return;
   scope.before = before;
