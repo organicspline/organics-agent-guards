@@ -196,9 +196,10 @@ function inspect(event, place, cwd) {
     return found[0] === "parent" && tool === "Grep" ? "searches a folder above it" : found.includes("parent") && tool === "Glob" && /\*\*/.test(input.pattern) ? "searches a folder above it" : null;
   }
   if (tool.startsWith("mcp__")) {
-    const goesDown = /search|find|tree|move|rename|delete|remove/i.test(tool);
+    const goesDown = /search|find|tree|grep|glob|copy|move|rename|delete|remove|zip|archive/i.test(tool);
+    const named = new Set(Object.entries(input).flatMap(([key, value]) => (/path|file|dir|folder|source|src|dest|target|root|uri/i.test(key) ? strings(value) : [])));
     for (const text of strings(input)) {
-      const found = mentions(text, place) ? "inside" : /[\\/]|^\.+$/.test(text) && text.length < 1024 ? locate(text, place, cwd) : null;
+      const found = mentions(text, place) ? "inside" : (named.has(text) || /[\\/]|^\.+$/.test(text)) && text.length < 1024 ? locate(text, place, cwd) : null;
       if (found === "inside") return "names it";
       if (found === "parent" && goesDown) return "works on a folder above it";
     }

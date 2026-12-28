@@ -167,6 +167,11 @@ function changeFolder(name, args, scope) {
     if (to === "-") scope.cwd = scope.before;
     else if (to) scope.cwd = join(before, to);
     else if (name === "cd" && !scope.powershell) scope.cwd = os.homedir();
+    else if (/^push/.test(name) && scope.stack.length) {
+      // Without a folder pushd swaps the two on top.
+      scope.cwd = scope.stack[0];
+      scope.stack = scope.stack.slice(1);
+    }
     if (/^push/.test(name)) scope.stack = [before, ...scope.stack];
   } else return;
   scope.before = before;

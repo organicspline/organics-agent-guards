@@ -45,13 +45,24 @@ function clean(p) {
   return out.join("/");
 }
 
+/** file:///a%20b?x as a path */
+function fromUrl(word) {
+  const url = /^file:\/\/(?:localhost)?([^?#]*)/i.exec(word);
+  if (!url) return word;
+  try {
+    return decodeURIComponent(url[1]);
+  } catch {
+    return url[1];
+  }
+}
+
 /** allowPaths names whole folders or files: "fixtures" is not "my-fixtures". */
 const isAllowed = (p, parts) => parts.some((part) => part && `/${p}/`.toLowerCase().includes(`/${clean(expandHome(part)).replace(/^\/+|\/+$/g, "")}/`.toLowerCase()));
 
 /** Reads a word as path, resolves wildcards on the disk. Returns the secret file it means, or null. */
 function secretIn(word, cwd, options) {
   if (!word || word.length > 4096 || word.includes("\n")) return null;
-  const at = clean(join(cwd, word.replace(/^file:\/\/(localhost)?/i, "")));
+  const at = clean(join(cwd, fromUrl(word)));
   const test = (p) => isSecret(p, list(options.files)) && !isAllowed(p, list(options.allowPaths));
   const orTarget = (p) => {
     if (test(p)) return true;
@@ -85,14 +96,16 @@ const GREPS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack)$/;
 const VALUES = {
   grep: ["-A", "-B", "-C", "-m", "-e", "-f", "-d", "-D", "--context", "--max-count", "--include", "--exclude", "--exclude-dir", "--label"],
   rg: ["-A", "-B", "-C", "-m", "-e", "-f", "-g", "-t", "-T", "-j", "-M", "-E", "-r", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--threads", "--color", "--colors", "--sort", "--max-depth", "--replace"],
+  ag: ["-A", "-B", "-C", "-m", "-G", "-p", "-W", "--ignore", "--ignore-dir", "--depth"],
+  ack: ["-A", "-B", "-C", "-m", "-t", "-T", "--type", "--ignore-dir", "--ignore-file"],
   awk: ["-F", "-v", "-f"],
   jq: ["--indent", "-f", "-L"],
-  sed: ["-e", "-f", "-l"],
+  sed: ["-e", "-f"],
   scp: ["-i", "-F", "-o", "-P", "-c", "-J", "-l", "-S"],
   sftp: ["-i", "-F", "-o", "-P", "-b"],
   rsync: ["-e", "--rsh", "--password-file"],
 };
-const valuesOf = (name) => VALUES[name] || (/grep$/.test(name) ? VALUES.grep : /^(ag|ack)$/.test(name) ? VALUES.rg : /awk$/.test(name) ? VALUES.awk : /^(jq|yq)$/.test(name) ? VALUES.jq : ["-i", "--key-file"]);
+const valuesOf = (name) => VALUES[name] || (/grep$/.test(name) ? VALUES.grep : /awk$/.test(name) ? VALUES.awk : /^(jq|yq)$/.test(name) ? VALUES.jq : ["-i", "--key-file"]);
 const SCRIPT_OPTION = /^(-e|-f|--regexp(=.*)?|--file(=.*)?|--expression(=.*)?|-e.+)$/;
 /** A search that names files or counts, without showing lines. In rg -L means something else. */
 const isQuiet = (name, args) =>
@@ -115,7 +128,7 @@ function secretInText(name, text, cwd, options) {
 }
 
 /** grep -o '^[A-Z_]*=' shows the names in an .env file, not the values. */
-const onlyNames = (name, args) => GREPS.test(name) && args.some((a) => /^-[a-zA-Z]*o[a-zA-Z]*$/.test(a)) && operands(args, valuesOf(name).filter((o) => o !== "-e"))[0]?.match(/^\^\[[A-Za-z0-9_-]+\][*+]=$/);
+const onlyNames = (name, args) => GREPS.test(name) && args.some((a) => /^-[a-zA-Z]*o[a-zA-Z]*$/.test(a)) && operands(args, valuesOf(name).filter((o) => o !== "-e"))[0]?.match(/^\^(\[[A-Za-z0-9_-]+\][*+]?){1,2}=$/);
 
 function filesOf(name, args) {
   if (!SEARCHERS.test(name)) return args.filter((a) => !a.startsWith("-") || a.includes("=")).flatMap((a) => (/^-|^if=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : [a]));
@@ -167,10 +180,9 @@ function leaks(visited, options, pipelineSecrets) {
     // -d @file, -F name=@file;type=x, -F name=<file, --data-urlencode name@file, -T file, file:///...
     return find(
       args.flatMap((a, i) => [
-        ...[...a.matchAll(/(?:^|[=;]|^[\w.-]+)[@<]([^;,]+)/g)].map((m) => m[1]),
+        ...a.split(/[@<]/).slice(1).flatMap((part) => part.split(/[;,]/)).map((part) => part.replace(/^"|"$/g, "")),
         ...(/^(-T|--upload-file|--post-file|--body-file)$/.test(args[i - 1]) ? [a] : []),
         ...(/^(-T.|--(upload|post|body)-file=)/.test(a) ? [a.replace(/^-T|^[^=]*=/, "")] : []),
-        ...(/^-[dF]@/.test(a) ? [a.slice(3)] : []),
         ...(/^file:/i.test(a) ? [a] : []),
       ])
     );
@@ -202,7 +214,7 @@ function check(event, options = {}) {
     });
   } else if (event.tool_name === "Read") hit = secretIn(String(input.file_path || ""), cwd, options);
   else if (event.tool_name === "Grep" && input.output_mode === "content") {
-    hit = secretIn(String(input.path || ""), cwd, options) || braces(String(input.glob || "")).map((g) => secretIn(g, String(input.path || cwd), options)).find(Boolean);
+    hit = secretIn(String(input.path || ""), cwd, options) || String(input.glob || "").split(/\s+|,(?![^{]*\})/).flatMap(braces).map((g) => secretIn(g, String(input.path || cwd), options)).find(Boolean);
   }
   if (!hit) return null;
   if (options.mode === "ask") return { decision: "ask", reason: `This would show the agent the content of ${hit} or send it away. Files like this usually hold passwords or keys.` };

@@ -96,6 +96,7 @@ const BLOCKED = [
   "git -C '../Team Share/jobs' status",
   "git clone 'R:/repo'",
   "git commit -F 'R:/message.txt'",
+  "pushd '../Team Share' && pushd ../work && pushd && cat jobs/a/plan.txt",
   "gh release upload v1 'R:/a.zip'",
   "gh pr create --title x --body-file 'R:/a.md'",
   "cd ../other && cd - && cd '../Team Share' && cat jobs/a/plan.txt",
@@ -263,6 +264,7 @@ test("file tools", () => {
     ["mcp__files__read_file", { path: "../Team Share/jobs/a/plan.txt" }],
     ["mcp__files__read_file", { path: `${D}/work/../Team Share/jobs` }],
     ["mcp__files__search_files", { path: dir }],
+    ["mcp__files__copy_folder", { source: "..", destination: "/tmp/x" }],
     ["mcp__blender__execute_code", { code: "bpy.ops.wm.open_mainfile(filepath='R:/a.blend')" }],
   ]) assert.equal(tool(name, input), "deny", `${name} ${JSON.stringify(input)}`);
   assert.equal(tool("Read", { file_path: path.join(work, "a.txt") }), null);
@@ -309,6 +311,7 @@ test("the home folder in all its spellings", () => {
   assert.equal(run("Get-Content \"$env:USERPROFILE\\Private Files\\a\"", { places, tool: "PowerShell" }), "deny");
   assert.equal(run("cat ~/Private/a", { places }), null);
 });
+test("MCP tools with a link as a plain name", { skip: !links }, () => assert.equal(tool("mcp__files__read_file", { path: "link" }), "deny"));
 test("a listed link protects its target too", { skip: !links }, () => {
   assert.equal(run(`cat "${S}/a/plan.txt"`, { places: [path.join(work, "link")] }), "deny");
 });
