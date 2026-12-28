@@ -1,4 +1,5 @@
 "use strict";
+const { checkClock } = require("./clock");
 
 /**
  * Reads a command line into pipelines of commands, respecting quotes, comments and heredocs.
@@ -19,7 +20,18 @@ const newCommand = () => ({
   texts: [],
   /** Every redirect to or from a file, as { operator, target }. Not >&1 and heredocs. */
   redirects: [],
+  /** NAME=(a b) as { name, words, append }. */
+  arrays: [],
 });
+
+/** The text in $'...', where \n and \x41 are escapes. */
+const LETTERS = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v" };
+const ansi = (text) =>
+  text.replace(/\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|([^]))/g, (all, x, u, U, octal, c) => {
+    if (c !== undefined) return LETTERS[c] ?? (/[\\'"?]/.test(c) ? c : all);
+    const code = parseInt(x ?? u ?? U ?? octal, octal === undefined ? 16 : 8);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+  });
 
 const isEmpty = (command) => Object.values(command).every((list) => !list.length);
 
@@ -82,6 +94,7 @@ function reader(source, powershell, level = 0) {
 
   /** Reads text in which only substitutions count, up to `close` or the end: "...", heredocs, arithmetic. */
   function expansions(close, found) {
+    checkClock();
     const open = { "))": "(", "]": "[" }[close];
     const escaped = powershell ? /[^]/ : close === '"' ? /["\\$`\n]/ : /[\\$`\n]/;
     let depth = 0;
@@ -125,6 +138,7 @@ function reader(source, powershell, level = 0) {
 
   /** Reads commands up to `close` or the end. */
   function commands(close) {
+    checkClock();
     const pipelines = [];
     let pipeline = [];
     let command = newCommand();
@@ -190,7 +204,9 @@ function reader(source, powershell, level = 0) {
       const c = source[i];
       const next = source[i + 1];
       if (!/[\s#]/.test(c)) openPipe = false;
-      if (c === "'") add(match(/'([^']*)'?/y)[1]);
+      if (c === "$" && next === "'" && !powershell) add(ansi(match(/\$'((?:\\[^]|[^'\\])*)'?/y)[1]));
+      else if (c === "$" && next === '"' && !powershell) i++;
+      else if (c === "'") add(match(/'([^']*)'?/y)[1]);
       else if (c === '"') {
         i++;
         add(expansions('"', command.substitutions));
@@ -211,7 +227,9 @@ function reader(source, powershell, level = 0) {
       else if (c === "(" && !powershell && /^\w+\+?=$/.test(word)) {
         // An array is data, except for the substitutions in it.
         i++;
-        command.substitutions.push(...commands(")").flat().flatMap((inner) => inner.substitutions));
+        const inside = commands(")").flat();
+        command.substitutions.push(...inside.flatMap((inner) => inner.substitutions));
+        command.arrays.push({ name: word.replace(/\+?=$/, ""), append: word.endsWith("+="), words: inside.flatMap((inner) => inner.words) });
       } else if (c === "(") {
         if (word !== null || command.words.length) endPipeline();
         if (next === "(" && arithmetic(2, "))", command.substitutions)) continue;

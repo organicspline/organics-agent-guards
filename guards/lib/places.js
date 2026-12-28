@@ -41,8 +41,10 @@ function decode(text) {
 const GLOB = /[*?[]/;
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const MAX_STARS = 6;
 /** A pattern of the shell as a regular expression for one name. */
 function globRegex(glob) {
+  if ((glob.match(/\*+/g) || []).length > MAX_STARS) return /^/; // would take forever, so it counts as a match
   const source = glob.replace(/\[([!^]?)([^\]]+)\]|\*+|\?|[^]/g, (c, not, set) => (set ? `[${not ? "^" : ""}${set.replace(/[\\\]]/g, "\\$&")}]` : c[0] === "*" ? ".*" : c === "?" ? "." : escape(c)));
   try {
     return new RegExp(`^${source}$`, "is");
@@ -156,6 +158,7 @@ function candidates(word) {
   if (/^-\w./.test(word)) out.push(word.slice(2));
   if (/^[@<(]/.test(word)) out.push(word.replace(/^[@<(]+/, ""));
   if (/[:,@]/.test(word)) out.push(...word.split(/(?<!^[A-Za-z]):|[,@]/)); // not C:/x
+  out.push(...out.slice(1).filter((w) => w.includes("=")).map((w) => w.slice(w.indexOf("=") + 1))); // type=bind,source=x
   return [...new Set(out)].filter((w) => w && !/^-/.test(w));
 }
 

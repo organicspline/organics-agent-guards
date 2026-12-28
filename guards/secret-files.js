@@ -10,10 +10,15 @@ const path = require("path");
 const { runGuard, list } = require("./lib/io");
 const { startClock, walk, join, braces } = require("./lib/walk");
 const { globRegex, GLOB, expandHome } = require("./lib/places");
-const { INTERPRETER, baseName, operands } = require("./lib/command");
+const { parse } = require("./lib/shell");
+const { INTERPRETER, SEARCH_VALUES, baseName, unwrap, operands, withSubshell } = require("./lib/command");
 
-const HARMLESS_ENV = /^\.env\.(example|sample|template|dist|defaults|schema|d\.ts)$|^\.env\..*\.(example|sample|template)$/;
-const PUBLIC_PEM = /(^|[-_.])(?:cert|certs|certificate|fullchain|chain|ca|cacert|bundle|(?:pub|public)(?:[-_.]?key)?)[-_.\d]*(pem|bundle\.pem)$/;
+const HARMLESS_ENV = /^\.env\.(example|sample|template|dist|defaults|schema|d\.ts)$|^\.env\..*\.(example|sample|template|dist)$/;
+/** secrets.example.yaml, terraform.tfvars.sample */
+const EXAMPLE = /(^|[-_.])(example|sample|template|dist|schema)(?=[-_.]|$)/;
+const PUBLIC_PEM = /root-?(?:ca|x)?\d*\.pem$|\.crt\.pem$|(^|[-_.])(?:cert|certs|certificates?|fullchain|chain|ca|cacert|bundle|(?:pub|public)(?:[-_.]?key)?)[-_.\d]*(pem|bundle\.pem)$/;
+
+const MORE = /^(\.envrc|\.dev\.vars|\.htpasswd|\.credentials\.json|credentials\.toml|secrets?\.(ya?ml|json|toml)|client_secret.*\.json|.*firebase-adminsdk.*\.json|.+\.(env|tfvars|tfvars\.json|tfstate|tfstate\.backup))$/;
 
 /** Whether a path without wildcards names a file with secrets. */
 function isSecret(file, extra = []) {
@@ -22,9 +27,11 @@ function isSecret(file, extra = []) {
   if (!name) return false;
   if (/^\.env(\..+)?$/.test(name)) return !HARMLESS_ENV.test(name);
   if (/\.pem$/.test(name)) return !PUBLIC_PEM.test(name);
-  if (/\.(p12|pfx|key|ppk)$/.test(name) || /^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/.test(name)) return true;
+  if (/(^|[-_.])(pub|public)\.key$/.test(name)) return false;
+  if (/\.(p12|pfx|key|ppk)$/.test(name) || (/^id_(rsa|dsa|ecdsa|ed25519)([-_.].*)?$/.test(name) && !/\.pub$/.test(name))) return true;
+  if (MORE.test(name) && !EXAMPLE.test(name)) return true;
   if (/^(\.netrc|_netrc|\.pypirc|\.pgpass|\.git-credentials|credentials\.json|application_default_credentials\.json)$/.test(name) || (/^service[-_]?account.*\.json$/.test(name) && !/[-_.](example|sample|template|schema)\.json$/.test(name))) return true;
-  if (/(^|\/)(\.aws\/credentials|\.kube\/config|\.docker\/config\.json)$/.test(p)) return true;
+  if (/(^|\/)(\.aws\/credentials|\.kube\/config|\.docker\/config\.json|gh\/hosts\.yml)$/.test(p)) return true;
   if (name === ".npmrc" && p === `${os.homedir().replace(/\\/g, "/").toLowerCase()}/.npmrc`) return true;
   return extra.some((entry) => {
     const wanted = expandHome(entry).replace(/\\/g, "/").toLowerCase();
@@ -87,25 +94,21 @@ function secretIn(word, cwd, options, literal = false) {
   }
 }
 
-const PRINTERS = /^(cat|bat|batcat|tac|nl|head|tail|less|more|most|cut|sort|uniq|strings|xxd|od|hexdump|hd|base64|base32|paste|column|fold|rev|pr|fmt|expand|tr|diff|sdiff|comm|join|dd|tee|get-content|gc|format-hex|select-string|sls)$/;
+const PRINTERS = /^(cat|bat|batcat|tac|nl|head|tail|less|more|most|cut|sort|uniq|strings|xxd|od|hexdump|hd|base64|base32|paste|column|fold|rev|pr|fmt|expand|tr|diff|sdiff|comm|join|dd|tee|get-content|gc|format-hex|select-string|sls|import-csv|gron|pygmentize|batcat)$/;
 const prints = ({ name, powershell }) => PRINTERS.test(name) || (powershell && name === "type");
 /** The first operand is a pattern or a script, not a file. */
 const SEARCHERS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack|sed|awk|gawk|mawk|jq|yq|perl|select-string|sls)$/;
 const GREPS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack)$/;
-/** Options whose value is the next word, so that it is not taken for the pattern or a file. */
 const VALUES = {
-  grep: ["-A", "-B", "-C", "-m", "-e", "-f", "-d", "-D", "--context", "--after-context", "--before-context", "--max-count", "--include", "--exclude", "--exclude-dir", "--label"],
-  rg: ["-A", "-B", "-C", "-m", "-e", "-f", "-g", "-t", "-T", "-j", "-M", "-E", "-r", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--max-columns", "--context", "--after-context", "--before-context", "--threads", "--color", "--colors", "--sort", "--max-depth", "--replace"],
-  ag: ["-m", "-G", "-p", "-W", "--ignore", "--ignore-dir", "--depth", "--file-search-regex"],
-  ack: ["-m", "-t", "-T", "--type", "--ignore-dir", "--ignore-file"],
+  ...SEARCH_VALUES,
   awk: ["-F", "-v", "-f"],
   jq: ["--indent", "-f", "-L"],
   sed: ["-e", "-f"],
   scp: ["-i", "-F", "-o", "-P", "-c", "-J", "-l", "-S"],
   sftp: ["-i", "-F", "-o", "-P", "-b"],
-  rsync: ["-e", "--rsh", "--password-file"],
+  rsync: ["-e", "--rsh", "--password-file", "--exclude", "--include", "--exclude-from", "--filter"],
 };
-const valuesOf = (name) => VALUES[name] || (/grep$/.test(name) ? VALUES.grep : /awk$/.test(name) ? VALUES.awk : /^(jq|yq)$/.test(name) ? VALUES.jq : ["-i", "--key-file", "--kubeconfig"]);
+const valuesOf = (name) => VALUES[name] || (/grep$/.test(name) ? VALUES.grep : /awk$/.test(name) ? VALUES.awk : /^(jq|yq)$/.test(name) ? VALUES.jq : ["-i", "--key-file", "--kubeconfig", "--exclude", "--include"]);
 const SCRIPT_OPTION = /^(-e|-f|--regexp(=.*)?|--file(=.*)?|--expression(=.*)?|-e.+)$/;
 /** A search that names files or counts, without showing lines. In rg -L means something else. */
 const isQuiet = (name, args) =>
@@ -113,6 +116,47 @@ const isQuiet = (name, args) =>
   args.some((a) => (name === "rg" ? /^-[a-zA-Z]*[qcl][a-zA-Z]*$/ : /^-[a-zA-Z]*[qclL][a-zA-Z]*$/).test(a) || /^--(quiet|silent|count|files|files-with-matches|files-without-match|count-matches)$/.test(a));
 const PREFIX = /^(xargs|parallel|stdbuf|busybox|builtin|setsid|caffeinate|ionice|unbuffer)$/;
 const UPLOADERS = /^(scp|rsync|sftp|aws|gsutil|gcloud|rclone|az|nc|ncat|netcat|croc|wormhole|transfer)$/;
+
+/** find -name '*env*' also finds hidden files, unlike the shell. */
+const typical = (pattern, options) => /[*?[]/.test(pattern) && /env|secret|cred|id_|rsa|netrc/i.test(pattern) && TYPICAL.find((n) => globRegex(pattern).test(n) && isSecret(n, list(options.files)));
+
+/** cat $(find . -name .env): the names that a command in a word writes. */
+function fromSubstitution(words, cwd, options) {
+  for (const word of words) {
+    if (!/^[$]?\(|\$\(/.test(word) || word.length > 4096) continue;
+    for (const command of parse(word).flat().flatMap((c) => [...withSubshell(c), ...c.substitutions.flat(2)])) {
+      const [program, ...args] = unwrap(command.words).words;
+      if (!/^(find|fd|fdfind|ls|gls|echo|printf|realpath|readlink|resolve-path|join-path|get-item|get-childitem)$/.test(baseName(program || ""))) continue;
+      const hit = args.map((a) => secretIn(a, cwd, options) || typical(a, options)).find(Boolean);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+const isRemote = (word) => word === "-" || /[$`]/.test(word) || /^(?![a-z]:)[^/\\]*:/i.test(word);
+
+/** Get-Content in PowerShell can stand in many places: $x = gc .env, foreach (... in gc .env), [IO.File]::ReadAllText('.env'). */
+const PS_READS = /(?:(?<![\w-])(?:get-content|gc|import-csv)(?![\w-])|(?<=[=(][ \t]{0,9})(?:cat|type)(?![\w-])|\.?Read(?:AllText|AllLines|AllBytes|Lines)\(|OpenText\()([^;|\n}]{0,400})/gi;
+const PS_PIPED = /\|\s*(?:(?:%|foreach-object)\s*\{\s*)?(?:gc|cat|type|get-content)\b\s*(?:-raw\s*)?(?:\$_[\w.]*\s*)?(?=[}|;\n]|$)/gi;
+function secretInPowershell(source, cwd, options) {
+  const find = (text) =>
+    text
+      .split(/[\s"'(),]+/)
+      .map((w) => w.replace(/^-\w+:/, "").replace(/^\$(PWD|PSScriptRoot)[\\/]/i, ""))
+      .map((w) => secretIn(w, cwd, options))
+      .find(Boolean);
+  for (const m of source.matchAll(PS_READS)) {
+    const hit = find(m[1]);
+    if (hit) return hit;
+  }
+  for (const m of source.matchAll(PS_PIPED)) {
+    const before = source.slice(Math.max(0, m.index - 2000), m.index);
+    const hit = find(before.slice(Math.max(before.lastIndexOf(";"), before.lastIndexOf("\n")) + 1));
+    if (hit) return hit;
+  }
+  return null;
+}
 
 /** Secret file as a quoted text of a program, such as open(".env"). Loading it with dotenv shows nothing. */
 function secretInText(name, text, cwd, options, depth = 0, shown = false) {
@@ -130,7 +174,7 @@ function secretInText(name, text, cwd, options, depth = 0, shown = false) {
 const STARTS = /system|exec|spawn|popen|subprocess|check_output|qx/i;
 
 /** A call that loads the file into the environment, or only asks whether it exists. One level of parentheses inside. */
-const LOADER = /(load_dotenv|loadEnvFile)\((?:[^()]|\([^()]*\))*\)|(?<=(?:^|[;{}]|[)"'`]\s*\n)\s*)(?:require\(["'`]dotenv["'`]\)|dotenv)\.config\([^()]*\)(?=\s*(?:[;\n}]|$))|(existsSync|\.exists|\.isfile)\(\s*(["'`])[^"'`\n]*\3\s*\)/g;
+const LOADER = /(load_dotenv|loadEnvFile)\((?:[^()]|\([^()]*\))*\)|(?=require|dotenv)(?<=(?:^|[;{}]|[)"'`][^\S\n]*\n)\s*)(?:require\(["'`]dotenv["'`]\)|dotenv)\.config\([^()]*\)(?=\s*(?:[;\n}]|$))|(existsSync|\.exists|\.isfile)\(\s*(["'`])[^"'`\n]*\3\s*\)/g;
 
 /** Tells a file name from prose, slices such as [2:-1] and patterns such as process\.env. */
 function namesSecret(word, cwd, options) {
@@ -182,7 +226,7 @@ function filesOf(name, args, piped, cwd) {
   // rg -g '.env*' and grep --include=.env choose the file by its name
   args.forEach((a, i) => {
     const value = /^--(?:i?glob|include)=(.*)$/.exec(a)?.[1] ?? (/^(-g|--i?glob|--include)$/.test(a) ? args[i + 1] : null);
-    if (value && !value.startsWith("!")) files.push(value);
+    if (value && !value.startsWith("!")) files.push(name === "rg" ? value : typical(value, {}) || value);
   });
   return files;
 }
@@ -202,10 +246,20 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
     if (viaPipe && pipelineSecrets.length && (PRINTERS.test(name) || (SEARCHERS.test(name) && !isQuiet(name, args)))) return pipelineSecrets[0];
   }
   const read = find(inputs.filter((w) => !command.texts.includes(w)));
-  if (read && (!name || PRINTERS.test(name) || SEARCHERS.test(name) || UPLOADERS.test(name) || /^(read|while|mapfile|readarray|done|curl)$/.test(name)) && !isQuiet(name, args)) return read;
+  if (read && (!name || PRINTERS.test(name) || SEARCHERS.test(name) || UPLOADERS.test(name) || /^(read|while|mapfile|readarray|done|curl|envsubst|mail)$/.test(name)) && !isQuiet(name, args)) return read;
 
   if (/^(select-string|sls)$/.test(name) && args.some((a) => /^-quiet$/i.test(a))) return null;
   if (isQuiet(name, args) || onlyNames(name, args)) return null;
+  if (name === "cut" && /^-d ?= -f ?1$/.test(args.slice(0, -1).join(" "))) return null; // the names
+  if (PRINTERS.test(name) || (SEARCHERS.test(name) && name !== "perl")) {
+    const hit = fromSubstitution(args, cwd, options);
+    if (hit) return hit;
+  }
+  if (name === "openssl") {
+    const input = args[args.indexOf("-in") + 1];
+    const silent = args.includes("-out") || args.includes("-pubout") || (args.includes("-noout") && !args.includes("-text")) || args.includes("-nokeys");
+    return args.includes("-in") && !silent && /^(rsa|dsa|ec|pkey|pkcs8|pkcs12|base64|enc)$/.test(args[0]) ? find([input]) : null;
+  }
   if (/^(sed|perl)$/.test(name) && args.some((a) => /^-[a-z]*i|^--in-place/.test(a))) return null;
   if (name === "tee") return null; // writes its files, what it reads was checked above
   if (name === "diff" && args.some((a) => /^(-q|--brief)$/.test(a))) return null;
@@ -214,7 +268,7 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
     const at = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
     const run = at === -1 ? "" : baseName(args[at + 1] || "");
     if (!(PRINTERS.test(run) || SEARCHERS.test(run) || INTERPRETER.test(run))) return null;
-    return isQuiet(run, args.slice(at + 2)) ? null : find(args.slice(0, at).filter((a) => !a.startsWith("-")));
+    return isQuiet(run, args.slice(at + 2)) ? null : find(args.slice(0, at).filter((a) => !a.startsWith("-"))) || args.slice(0, at).map((a) => typical(a, options)).find(Boolean) || null;
   }
   if (name === "git") {
     let i = 0;
@@ -224,8 +278,8 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
     if (!shows) return null;
     const onlyFacts = /^(show|diff|log)$/.test(sub) && rest.some((a) => /^(--(stat|name-only|name-status|numstat|shortstat|quiet|summary|dirstat|no-patch)|-s)$/.test(a)) && !rest.some((a) => /^(-p|-u|--patch)$/.test(a));
     // HEAD:.env shows the file itself, whatever the other options say.
-    const words = (sub === "grep" ? filesOf("grep", rest) : rest).filter((a) => !onlyFacts || /^[^:/\\]*:/.test(a));
-    return find(words.map((a) => a.replace(/^[^:/\\]*:(?=[^\\])/, "")));
+    const words = (sub === "grep" ? filesOf("grep", rest) : rest.filter((a, i) => !/^-[SG]$/.test(rest[i - 1] ?? ""))).filter((a) => !onlyFacts || /^(?![a-z]:[\\/])[^:\\]*:/i.test(a));
+    return find(words.map((a) => a.replace(/^(?![a-z]:[\\/])[^:\\]*:(?=[^\\])/i, "")));
   }
   if (/^(curl|wget|http|https|xh)$/.test(name)) {
     // -d @file, -F name=@file;type=x, -F name=<file, --data-urlencode name@file, -T file, file:///...
@@ -238,10 +292,16 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
       ])
     );
   }
-  if (UPLOADERS.test(name)) return find(operands(args, valuesOf(name)));
+  if (UPLOADERS.test(name)) {
+    const free = operands(args, valuesOf(name)).concat(args.at(-1) === "-" ? ["-"] : []);
+    // Fetching a file from a server into a folder shows nothing.
+    if (/^(scp|rsync|gsutil|aws|rclone)$/.test(name) && !isRemote(free.at(-1) || "") && free.slice(0, -1).some(isRemote)) return null;
+    return find(free);
+  }
   if (name === "gh" && args[0] === "gist") return find(args.slice(1));
-  if (INTERPRETER.test(name) || name === "deno" || name === "bun") {
-    const isInline = (a) => (/^python|^py$/.test(name) ? /^-[a-zA-Z]*c$/ : /^-[a-zA-Z]*[ceEp]$|^--(eval|print|command)$|^-command$/i).test(a ?? "");
+  if (/^python/.test(name) && args.includes("json.tool")) return find(args.filter((a) => !a.startsWith("-")));
+  if (INTERPRETER.test(name) || /^(deno|bun|php)$/.test(name)) {
+    const isInline = (a) => (/^python|^py$/.test(name) ? /^-[a-zA-Z]*c$/ : /^-[a-zA-Z]*[ceEp]$|^-r$|^--(eval|print|command)$|^-command$/i).test(a ?? "");
     const programs = args.filter((a, i) => isInline(args[i - 1]));
     const joined = args.filter((a) => /^--(eval|print)=/.test(a));
     for (const text of [...(programs.length ? args : joined), ...texts]) {
@@ -259,11 +319,16 @@ function check(event, options = {}) {
   const cwd = event.cwd || process.cwd();
   let hit = null;
   if (typeof input.command === "string") {
-    const seen = { pipeline: null, secrets: [] };
-    hit = walk(input.command, { cwd, powershell: event.tool_name === "PowerShell" }, (visited) => {
+    const seen = { pipeline: null, secrets: [], read: new Map() };
+    const powershell = event.tool_name === "PowerShell";
+    if (powershell) hit = secretInPowershell(input.command.replace(/@(['"])[ \t]*\r?\n[^]*?\r?\n\1@/g, "''"), cwd, options);
+    hit ||= walk(input.command, { cwd, powershell }, (visited) => {
       if (seen.pipeline !== visited.pipeline) Object.assign(seen, { pipeline: visited.pipeline, secrets: [] });
-      const found = leaks(visited, options, seen.secrets);
-      if (!found) seen.secrets.push(...visited.args.map((a) => secretIn(a, visited.cwd, options)).filter(Boolean));
+      // find -name .env | while read f; do cat "$f"; done
+      const viaRead = PRINTERS.test(visited.name) && visited.raw.map((w) => seen.read.get(/^\$\{?(\w+)\}?$/.exec(w)?.[1])).find(Boolean);
+      const found = viaRead || leaks(visited, options, seen.secrets);
+      if (visited.name === "read" && seen.secrets.length) for (const w of visited.args) seen.read.set(w, seen.secrets[0]);
+      if (!found) seen.secrets.push(...visited.args.map((a) => secretIn(a, visited.cwd, options) || (visited.name === "find" && typical(a, options))).filter(Boolean));
       return found;
     });
   } else if (event.tool_name === "Read") hit = secretIn(String(input.file_path || ""), cwd, options);

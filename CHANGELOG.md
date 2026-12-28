@@ -7,6 +7,7 @@ Three new guards. Two of them do nothing until you set them up, `secret-files` i
 - `protected-places` keeps the agent out of network drives, servers and folders that you list, fully, for changes only, or with a question each time. It is no lock: read "Limits" in the README before you rely on it.
 - `secret-files` stops calls that show the agent the content of `.env` files, private keys and stored logins, or send them away. Switch it off with `"secret-files": { "enabled": false }`.
 - `work-copies` keeps `git worktree add` in one folder.
+- A command that is too long to check is denied, also by `untrusted-code`. Before, such a command could take so long that Claude Code skipped the guard.
 - The setup skill explains the limits first and looks for network drives. The doctor tests the new guards and lists what is protected.
 
 ## 0.1.0 (2026-12-28)

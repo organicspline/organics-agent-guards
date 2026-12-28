@@ -183,3 +183,14 @@ test("a command that is too long to check does not slip through any guard", () =
   assert.equal(decision(run("secret-files", { ...inPlace, tool_input: { command: `cat ${"a* ".repeat(300000)} .env` } })), "deny");
   assert.ok(Date.now() - start < 9000);
 });
+
+test("deeply nested arithmetic is denied in time", () => {
+  const { spawnSync } = require("child_process");
+  for (const guard of ["untrusted-code", "secret-files"]) {
+    const start = Date.now();
+    const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: "$((".repeat(3000) }, cwd: require("os").tmpdir() });
+    const out = spawnSync(process.execPath, [require("path").join(__dirname, "..", "guards", `${guard}.js`)], { input, encoding: "utf8" }).stdout;
+    assert.match(out, /"deny"/);
+    assert.ok(Date.now() - start < 9000, `${Date.now() - start} ms`);
+  }
+});

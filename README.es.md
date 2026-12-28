@@ -1,4 +1,4 @@
-<!-- README.md af9a7b766718 -->
+<!-- README.md 47d7104f77d5 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -114,7 +114,7 @@ Si el archivo de configuración está dañado y nombra este guard, cada llamada 
 
 ### secret-files
 
-**Detiene:** leer `.env` y `.env.*`, claves privadas (`.key`, `.pem`, `.p12`, `id_rsa` y similares), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json` y las credenciales de AWS, Docker, kubectl y npm de tu carpeta personal, con las herramientas de archivos o con comandos como `cat`, `grep`, `git show` o `python -c`. También subirlos con `curl`, `scp`, `rsync` y similares.
+**Detiene:** leer `.env` y `.env.*`, claves privadas (`.key`, `.pem`, `.p12`, `id_rsa` y similares), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` y las credenciales de AWS, Docker, kubectl, GitHub y npm de tu carpeta personal, con las herramientas de archivos o con comandos como `cat`, `grep`, `git show` o `python -c`. También subirlos con `curl`, `scp`, `rsync` y similares.
 
 **Deja pasar:** usar un archivo así sin mostrarlo, por ejemplo `source .env`, `node --env-file=.env`, `ssh -i key`, añadir una línea, `grep -q '^NAME=' .env` y listar solo los nombres con `grep -o '^[A-Z_]*=' .env`. Los archivos de ejemplo como `.env.example` y las claves públicas también pasan.
 
@@ -208,21 +208,22 @@ Lee la llamada del agente. No puede ver lo que ocurre después de que un program
 
 - **Programas que abren archivos por su cuenta:** un archivo de Blender, After Effects u Office con enlaces al servidor, un script que lleva la ruta dentro, una herramienta de compilación con un archivo de configuración, un servidor MCP que no recibe ninguna ruta en la llamada.
 - **Rutas compuestas:** textos unidos o codificados dentro de un script, una ruta leída de un archivo.
-- **Otros caminos a los mismos datos:** otra letra de unidad, punto de montaje, nombre de equipo o dirección IP que no indicaste, nombres cortos 8.3, `ssh` al servidor.
+- **Otros caminos a los mismos datos:** otra letra de unidad, punto de montaje, nombre de equipo o dirección IP que no indicaste (un nombre corto como `nas` si indicaste `nas.example.lan`), nombres cortos 8.3, `ssh`, `ftp://` o `rsync://` al servidor, un comodín que pasa por un enlace, índices de búsqueda como Spotlight.
+- **Solo nombres:** `echo R:/carpeta/*` todavía puede listar nombres de archivos.
 - **Lo que se configuró antes:** alias de la shell, funciones de tu perfil, un programa que ya está en marcha.
 
 Lo que protege de verdad: los permisos de acceso en el servidor, una cuenta propia para el agente sin esos permisos, una unidad que no está conectada mientras el agente trabaja y una copia de seguridad. Usa este guard como segunda capa contra descuidos. Un agente que te configure los guards debe decírtelo antes de que elijas, y la skill de configuración está escrita así.
 
 ### Los demás guards
 
-- **secret-files:** una búsqueda recursiva como `grep -r` en una carpeta que también contiene un archivo así, copiar primero el archivo y leer la copia, archivos comprimidos, `printenv`, variables que ya estaban cargadas, programas que muestran sus ajustes y herramientas MCP. No se detiene la edición de `.env` con un comando de shell. Solo conoce los nombres habituales, añade los tuyos en `files`.
-- **work-copies:** copias y clones normales, y copias de trabajo que Claude Code crea por sí mismo.
-- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, `$'...'` con una comilla escapada, gestores de paquetes del sistema (brew, apt, winget), imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
+- **secret-files:** una búsqueda recursiva como `grep -r` en una carpeta que también contiene un archivo así, copiar primero el archivo y leer la copia, archivos comprimidos, `printenv`, editores, comandos dentro de `su -c` o de un contenedor, variables que ya estaban cargadas, programas que muestran sus ajustes y herramientas MCP. No se detiene la edición de `.env` con un comando de shell. Solo conoce los nombres habituales, añade los tuyos en `files`.
+- **work-copies:** copias y clones normales, destinos que son solo una variable, y copias de trabajo que Claude Code crea por sí mismo.
+- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, gestores de paquetes del sistema (brew, apt, winget), imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
 - **desktop-control:** hacer clic y escribir en una terminal que ya está abierta. Cierra las terminales y quédate ante la pantalla. Otros servidores de control del escritorio no están cubiertos.
 - **plain-dash:** el texto escrito mediante comandos de shell y las respuestas del agente en el chat.
 - **repo-freshness:** los cambios que llegan al remoto durante una sesión.
 - **repo-freshness** también usa la configuración de Git del repositorio, como hace todo `git fetch`. No abras una carpeta cuyo directorio `.git` venga de otra persona.
-- **Todos:** el agente puede editar el archivo de configuración si le dejas escribir ahí. Puedes indicar `~/.claude/agent-guards.json` como lugar `read-only`, y entonces lo cambias a mano. Los tres guards nuevos de la 0.2.0 rechazan un comando demasiado largo para comprobarlo. Claude Code omite cualquier guard que tarde más de 10 segundos.
+- **Todos:** el agente puede editar el archivo de configuración si le dejas escribir ahí. Puedes indicar `~/.claude/agent-guards.json` como lugar `read-only`, y entonces lo cambias a mano. Los guards que leen comandos de shell rechazan un comando demasiado largo para comprobarlo. Claude Code omite cualquier guard que tarde más de 10 segundos.
 - **Traducciones:** un modelo de IA escribió los README en alemán y en español. Ningún hablante nativo los ha revisado todavía. Si hay diferencias, prevalece el texto en inglés.
 
 ### Probado con

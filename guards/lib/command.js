@@ -38,6 +38,14 @@ function operands(args, valueOptions = []) {
   return out;
 }
 
+/** Options whose value is the next word, so that it is not taken for the pattern or a file. */
+const SEARCH_VALUES = {
+  grep: ["-A", "-B", "-C", "-m", "-e", "-f", "-d", "-D", "--context", "--after-context", "--before-context", "--max-count", "--include", "--exclude", "--exclude-dir", "--label"],
+  rg: ["-A", "-B", "-C", "-m", "-e", "-f", "-g", "-t", "-T", "-j", "-M", "-E", "-r", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--max-columns", "--context", "--after-context", "--before-context", "--threads", "--color", "--colors", "--sort", "--max-depth", "--replace"],
+  ag: ["-m", "-G", "-p", "-W", "--ignore", "--ignore-dir", "--depth", "--file-search-regex"],
+  ack: ["-m", "-t", "-T", "--type", "--ignore-dir", "--ignore-file"],
+};
+
 const STDIN = /^(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
 /** Per interpreter: options that carry the program, and options that take the next word as their value. */
 const OPTIONS = [
@@ -81,4 +89,4 @@ const nativePath = (p, platform = process.platform) => (platform === "win32" ? p
 /** A command and everything in its subshell: all of it writes into the same pipe. */
 const withSubshell = (command) => [command, ...command.subshell.flat().flatMap(withSubshell)];
 
-module.exports = { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell };
+module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell };

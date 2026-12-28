@@ -8,9 +8,9 @@
  * The README section "Limits" says what that means. Keep both texts in step.
  */
 const { runGuard } = require("./lib/io");
-const { startClock, walk, CD } = require("./lib/walk");
+const { startClock, walk, join, braces, CD } = require("./lib/walk");
 const { readPlace, mentions, locate } = require("./lib/places");
-const { INTERPRETER, baseName, unwrap } = require("./lib/command");
+const { INTERPRETER, SEARCH_VALUES, baseName, unwrap, operands, withSubshell } = require("./lib/command");
 
 const MODES = ["block", "read-only", "ask"];
 
@@ -22,6 +22,10 @@ const READERS = new Map(
     "realpath readlink basename dirname pwd echo printf true false cd pushd popd chdir": /^$/,
     "get-childitem gci get-content gc type get-item gi test-path select-string sls get-filehash get-acl resolve-path measure-object": /^$/,
     "set-location sl push-location pop-location write-output write-host": /^$/,
+    "less more": /^-\w*[oO]|^--log-file|^\+/i,
+    "bat batcat": /^--pager/,
+    "zcat gzcat import-csv get-itemproperty split-path": /^$/,
+    ffprobe: /^-o$/,
     find: /^-(delete|exec|execdir|ok|okdir|fprint.*|fls)$/,
     rg: /^--(pre|hostname-bin)/,
     sort: /^-[a-zA-Z]*[oT]|^--(o|t|co)/,
@@ -31,7 +35,7 @@ const READERS = new Map(
 );
 const GIT_READS = /^(status|log|diff|show|ls-files|blame|rev-parse|cat-file)$/;
 /** Copying out of a read-only place is fine with these options. Others may remove, link or write there. */
-const CP_OPTIONS = /^-[aRrpPvfnLHX]+$|^--(recursive|archive|preserve(=.*)?|verbose|no-clobber|force)?$/;
+const CP_OPTIONS = /^-[aRrpPvfnLHXiu]+$|^--(recursive|archive|preserve(=.*)?|verbose|no-clobber|force)?$/;
 const COPY_OPTIONS = {
   cp: CP_OPTIONS,
   ditto: /^-V$/,
@@ -47,9 +51,24 @@ const FILTER_ACTS = /system|getline|[|>(]|\b[we]\b|\/\w*[we]\w*(\s|$|;)|^-[a-z]*
 
 /** Programs that go down into folders, so a folder above the place is enough. */
 const DESTROYERS = /^(rm|rmdir|rd|del|erase|unlink|trash|shred|mv|move|chmod|chown|chgrp|remove-item|ri|move-item|mi|rename-item|rni|rsync|robocopy)$/;
-const RECURSIVE = /^(find|fd|rg|ag|ack|tree|du|tar|zip|7z|rsync|ditto|robocopy|xcopy|scp)$/;
-const NEEDS_FLAG = /^(grep|egrep|fgrep|ls|cp|copy-item|cpi|get-childitem|gci|dir)$/;
-const FLAG = /^-(\w*[rR]\w*|-recursive|-dereference-recursive)$|^\/s$/;
+const RECURSIVE = /^(find|fd|fdfind|rg|ag|ack|tree|du|tar|bsdtar|zip|7z|rsync|ditto|robocopy|xcopy|aws|rclone|compress-archive)$/;
+/** Others go down only with an option. In PowerShell -r is short for -Recurse, but -Force and -Directory are something else. */
+const POWERSHELL_FLAG = /^-r(e(c(u(r(se?)?)?)?)?)?$|^-(depth|recurse:.*)$|^\/s$/i;
+const FLAGS = Object.entries({
+  "grep egrep fgrep": /^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$/,
+  "ls dir chmod chown chgrp": /^-[a-zA-Z]*R|^--recursive$/,
+  "eza exa lsd": /^-[a-zA-Z]*[RT]|^--(recurse|tree)$/,
+  "cp scp rm": /^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/,
+}).flatMap(([names, flag]) => names.split(" ").map((name) => [name, flag]));
+const FLAG = new Map(FLAGS);
+const goesDown = ({ name, args, powershell }) => {
+  // One level deep shows the names in this folder, not what is in the place.
+  const depth = args.findIndex((a) => /^(-maxdepth|-L|--max-depth)$/.test(a));
+  if (/^(find|tree|fd|fdfind|rg)$/.test(name) && depth !== -1 && /^[01]$/.test(args[depth + 1])) return false;
+  if (RECURSIVE.test(name)) return true;
+  if (powershell || /^(copy-item|cpi|get-childitem|gci)$/.test(name)) return /^(cp|copy|copy-item|cpi|ls|dir|get-childitem|gci)$/.test(name) && args.some((a) => POWERSHELL_FLAG.test(a));
+  return FLAG.has(name) && args.some((a) => FLAG.get(name).test(a) || (name === "dir" && /^\/s$/i.test(a)));
+};
 
 const PROSE = {
   git: /^(-[a-zA-Z]*m|--message)$/,
@@ -88,7 +107,13 @@ const programsIn = ({ name, args }) => (INTERPRETER.test(name) || name === "deno
 function touches(place, visited, readOnly) {
   const { name, cwd, redirects, inputs, texts, command, powershell } = visited;
   const args = withoutTalk(visited);
-  const at = (word) => locate(word, place, cwd);
+  // git -C folder and make -C folder read the other words from there.
+  const other = /^(git|make|gmake|tar|bsdtar)$/.test(name) ? args[args.indexOf("-C") + 1] : null;
+  const base = other && args.includes("-C") ? join(cwd, other) : null;
+  const at = (word) => {
+    const here = locate(word, place, cwd);
+    return here === "inside" || !base ? here : locate(word, place, base) || here;
+  };
 
   for (const { operator, target } of redirects) {
     if (operator !== "<" && at(target) === "inside") return "writes into it";
@@ -105,8 +130,10 @@ function touches(place, visited, readOnly) {
   const standing = locate(".", place, cwd) === "inside" && !CD.test(name) && !visited.isValue && !talks && name !== "";
 
   const parent = where.includes("parent") || (locate(".", place, cwd) === "parent" && !pathOperands(name, args).length);
-  const recursive = RECURSIVE.test(name) || (NEEDS_FLAG.test(name) && args.some((a) => FLAG.test(a) || /^-rec/i.test(a)));
-  const destroys = DESTROYERS.test(name) || (name === "find" && args.some((a) => READERS.get("find").test(a))) || (name === "git" && args.includes("clean"));
+  const recursive = goesDown({ name, args, powershell });
+  // What rsync changes is its target. rm, chmod and the like leave the content of a folder alone without -r.
+  const reaches = name === "rsync" ? where.at(-1) === "parent" : powershell || !/^(rm|chmod|chown|chgrp)$/.test(name) || recursive;
+  const destroys = (DESTROYERS.test(name) && reaches) || (name === "find" && args.some((a) => READERS.get("find").test(a))) || (name === "git" && args.includes("clean"));
 
   if (!readOnly) {
     if (inPlace || named || programText || programItself || visited.assignments.some((w) => mentions(w, place))) return "names it";
@@ -126,9 +153,27 @@ function touches(place, visited, readOnly) {
 
 /** Operands without the search pattern of grep-like programs. */
 function pathOperands(name, args) {
-  const words = args.filter((a) => !a.startsWith("-"));
-  return /^(rg|ag|ack|grep|egrep|fgrep|fd)$/.test(name) ? words.slice(1) : words;
+  if (name === "find") {
+    const start = args.findIndex((a) => !/^-([HLPEXdsx]+|O\d)$/.test(a));
+    const rest = start === -1 ? [] : args.slice(start);
+    const end = rest.findIndex((a) => /^[-(!]/.test(a));
+    return end === -1 ? rest : rest.slice(0, end);
+  }
+  if (name === "git") return args.includes("clean") ? operands(args.slice(args.indexOf("clean") + 1), ["-e", "--exclude"]) : args;
+  const kind = /grep$/.test(name) ? "grep" : name;
+  const words = operands(args, SEARCH_VALUES[kind] || OTHER_VALUES[kind] || []);
+  const noPattern = args.some((a) => /^(-e|-f|--files|--regexp(=.*)?|--file(=.*)?)$/.test(a)) && !/^fd/.test(name);
+  return /^(rg|ag|ack|grep|egrep|fgrep|fd|fdfind)$/.test(name) && !noPattern ? words.slice(1) : words;
 }
+const OTHER_VALUES = {
+  fd: ["-e", "-E", "-t", "-d", "-j", "-S", "--extension", "--exclude", "--type", "--max-depth"],
+  fdfind: ["-e", "-E", "-t", "-d", "-j", "-S", "--extension", "--exclude", "--type", "--max-depth"],
+  tree: ["-L", "-I", "-P", "-o", "--filelimit"],
+  du: ["-d", "-I", "-t", "-B", "--max-depth", "--exclude"],
+  ls: ["-I", "--ignore"],
+  "get-childitem": ["-Depth", "-Filter", "-Include", "-Exclude"],
+  gci: ["-Depth", "-Filter", "-Include", "-Exclude"],
+};
 
 /** Reads from left to right: positions of the free arguments, and of the value of -Destination (-1: none). */
 function copyArguments(args, takesValue) {
@@ -148,7 +193,7 @@ function copyArguments(args, takesValue) {
 
 function onlyReads({ name, args, powershell }, where) {
   if (READERS.has(name)) return !args.some((a) => READERS.get(name).test(a));
-  if (name === "uniq" || name === "xxd") return !args.some((a) => /^-[a-z]*r/.test(a)) && args.filter((a) => !a.startsWith("-")).length < 2;
+  if (name === "uniq" || name === "xxd") return !args.some((a) => /^-[a-z]*r/.test(a)) && args.filter((a) => a === "-" || !a.startsWith("-")).length < 2;
   if (name === "sed") return args.some((a) => /^-[nE]+$/.test(a) && a.includes("n")) && args.filter((a) => a.startsWith("-")).every((a) => /^-[nE]+$/.test(a)) && /^[\d,$; p]+$/.test(args.find((a) => !a.startsWith("-")) || "");
   if (name === "git") {
     let i = 0;
@@ -177,13 +222,16 @@ function onlyReads({ name, args, powershell }, where) {
 
 /** In a read-only place `find ... | xargs rm` changes something although find only reads. */
 function pipesOn(place, visited, seen) {
-  const { pipeline, index, name, args } = visited;
-  if (seen.pipeline !== pipeline) Object.assign(seen, { pipeline, from: -1 });
+  const { pipeline, index, name, args, command, cwd } = visited;
+  // ( ... ) | rm, { ...; } | rm and for ...; done | rm: the names come from the commands before.
+  if (seen.pipeline !== pipeline) Object.assign(seen, { pipeline, from: seen.any && /^(\}|done)$/.test(pipeline[0].words[0]) ? 0 : -1 });
+  if (seen.from < 0 && command.subshell.length && withSubshell(command).some((c) => c.words.some((w) => locate(w, place, cwd) === "inside"))) seen.from = index;
   if (seen.from >= 0 && index > seen.from && name) {
     const fine = READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a)));
     if (!fine) return "may change it";
   }
   if (seen.from < 0 && (withoutTalk(visited).some((w) => locate(w, place, visited.cwd) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) seen.from = index;
+  if (seen.from >= 0) seen.any = true;
   return null;
 }
 
@@ -202,7 +250,11 @@ function readPlaces(options) {
   return { places, broken };
 }
 
-const PATH_TOOLS = { Read: "reads", Glob: "reads", Grep: "reads", Write: "writes", Edit: "writes", MultiEdit: "writes", NotebookEdit: "writes" };
+/** In PowerShell objects carry the path: $files | Remove-Item, Remove-Item $_.FullName */
+const CHANGERS = /(?:^|[|;{(\n])[ \t]*(?:remove-item|ri|rm|del|erase|rd|rmdir|move-item|mi|mv|move|rename-item|rni|ren|set-content|clear-content|clc|add-content|set-itemproperty)\b([^|;{}\n]*)/gi;
+const changesUnknown = (source) => [...source.matchAll(CHANGERS)].some(([, rest]) => !/(^|\s)["']?[^\s"'$()-]/.test(rest) || /\$(?!env:)/i.test(rest));
+
+const PATH_TOOLS = { LS: "reads", Read: "reads", Glob: "reads", Grep: "reads", Write: "writes", Edit: "writes", MultiEdit: "writes", NotebookEdit: "writes" };
 
 function strings(value, depth = 0) {
   if (typeof value === "string") return [value];
@@ -226,14 +278,15 @@ function inspect(event, place, cwd) {
     // Here-strings are not visited, so they are searched as text.
     if (powershell && (source.match(/@(['"])[ \t]*\r?\n[^]*?\r?\n\1@/g) || []).some((t) => mentions(t, place))) return "names it";
     if (powershell && readOnly && /\)\s*\.\s*\w+\s*\(|::|\.\w+\(/.test(source) && mentions(source, place)) return "may change it";
+    if (powershell && readOnly && changesUnknown(source) && mentions(source, place)) return "may change it";
     return walk(source, { cwd, powershell }, (visited) => touches(place, visited, readOnly) || (readOnly ? pipesOn(place, visited, seen) : null));
   }
   if (Object.hasOwn(PATH_TOOLS, tool)) {
     if (readOnly && PATH_TOOLS[tool] === "reads") return null;
     const base = input.file_path || input.notebook_path || input.path || ".";
     const words = [base];
-    if (tool === "Glob" && input.pattern) words.push(locateBase(base, input.pattern));
-    if (tool === "Grep" && input.glob) words.push(locateBase(base, input.glob));
+    if (tool === "Glob" && input.pattern) words.push(...braces(String(input.pattern)).map((p) => locateBase(base, p)));
+    if (tool === "Grep" && input.glob) words.push(...braces(String(input.glob)).map((p) => locateBase(base, p)));
     const found = words.map((w) => locate(String(w), place, cwd));
     if (found.includes("inside")) return PATH_TOOLS[tool] === "reads" ? "reads from it" : "writes into it";
     return found[0] === "parent" && tool === "Grep" ? "searches a folder above it" : found.includes("parent") && tool === "Glob" && /\*\*/.test(input.pattern) ? "searches a folder above it" : null;

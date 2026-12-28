@@ -6,16 +6,11 @@
 const os = require("os");
 const { parse } = require("./shell");
 const { tooLong } = require("./io");
+const { MAX_MS, startClock, checkClock } = require("./clock");
 const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell } = require("./command");
 
 const MAX_DEPTH = 5;
 const MAX_WORDS = 200;
-const MAX_MS = 4000;
-let deadline = null;
-const startClock = () => (deadline = Date.now() + MAX_MS);
-function checkClock() {
-  if (deadline !== null && Date.now() > deadline) throw tooLong();
-}
 const CD = /^(cd|chdir|pushd|set-location|sl|push-location)$/;
 const DECLARE = /^(export|declare|typeset|local|readonly|set)$/;
 
@@ -24,8 +19,10 @@ function braces(word) {
   let words = [word];
   for (let round = 0; round < 6; round++) {
     const next = words.flatMap((w) => {
-      const m = /^([^]*?)(?<!\$)\{([^{}]*,[^{}]*)\}([^]*)$/.exec(w);
-      return m ? m[2].split(",").map((part) => m[1] + part + m[3]) : [w];
+      const m = /(?<!\$)\{([^{},]*,[^{}]*)\}/.exec(w);
+      if (!m) return [w];
+      const parts = m[1].split(",");
+      return parts.length > MAX_WORDS ? Array(MAX_WORDS + 1).fill("") : parts.map((part) => w.slice(0, m.index) + part + w.slice(m.index + m[0].length));
     });
     if (next.length > MAX_WORDS) return [word];
     if (next.length === words.length) break;
@@ -34,7 +31,7 @@ function braces(word) {
   return words;
 }
 
-const VARIABLE = /\$\{(?:env:)?(\w+)(?::?-([^{}]*))?[^{}]*\}|\$(?:env:)?(\w+)|%(\w+)%/i;
+const VARIABLE = /\$\{(?:env:)?(\w+)(?!\w)(?::?-([^{}]*)(?=\}))?[^{}]*\}|\$(?:env:)?(\w+)|%(\w+)%/i;
 
 const USER = os.userInfo().username;
 const ENVIRONMENT = new Map(Object.entries(process.env).map(([name, value]) => [name.toLowerCase(), value]));
@@ -48,8 +45,11 @@ function expand(word, scope) {
     const value = ENVIRONMENT.get(name.toLowerCase());
     return value === undefined ? null : [value];
   };
-  if (!/[$%~{]/.test(word)) return [word];
-  const start = word.replace(/\$\(pwd\)/g, () => scope.cwd).replace(/^~(\w[\w.-]*)?(?=$|[\\/])/, (all, name) => (!name || name === USER ? os.homedir() : all));
+  if (!/[$%~{(]/.test(word)) return [word];
+  const above = () => scope.cwd.replace(/[\\/][^\\/]*[\\/]?$/, "") || "/";
+  const start = word
+    .replace(/[$]?\(dirname\s+"?(?:\$PWD|\$\{PWD\}|[$]?\(pwd\)|`pwd`)"?\s*\)|\$\{PWD%\/\*\}/g, above)
+    .replace(/[$]?\(pwd\)/g, () => scope.cwd).replace(/^~(\w[\w.-]*)?(?=$|[\\/])/, (all, name) => (!name || name === USER ? os.homedir() : all));
   let done = [];
   let open = braces(start).map((w) => ["", w]);
   for (let round = 0; open.length && round < 20; round++) {
@@ -80,10 +80,9 @@ function assign(scope, name, values) {
  * command only starts a shell whose program is visited separately. Stops at the first truthy result.
  */
 function walk(source, { cwd, powershell = false }, visit) {
-  // Claude Code skips a guard after 10 seconds. Better to stop earlier and say so.
-  // A guard is one process for one call, so its clock runs over all walks. See startClock.
-  const end = deadline ?? Date.now() + MAX_MS;
+  const end = Date.now() + MAX_MS;
   const inTime = (visited) => {
+    checkClock();
     if (Date.now() > end) throw tooLong();
     return visit(visited);
   };
@@ -135,7 +134,11 @@ function single(command, { pipeline, index, received }, scope, visit) {
   const args = values ? expandAll(values[1]) : expandAll(words.slice(1));
   const declared = DECLARE.test(name) ? args.filter((w) => ASSIGNMENT.test(w)) : [];
 
-  const program = SHELL.test(name) ? programOf(name, args) : null;
+  const cmd = name === "cmd" ? args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a)) : -1;
+  const program = SHELL.test(name) ? programOf(name, args) : cmd !== -1 ? { text: args.slice(cmd + 1).join(" ") } : null;
+  // cmd has no \ as escape either.
+  const innerPower = POWERSHELL.test(name) || name === "cmd";
+  const lists = command.arrays.map(({ name: list, words: items, append }) => ({ list, append, items: expandAll(items) }));
   const inside = scope.depth < MAX_DEPTH;
   const text = inside && program?.text ? program.text : null;
   const hit = visit({
@@ -143,7 +146,7 @@ function single(command, { pipeline, index, received }, scope, visit) {
     program: starts,
     args: text === null ? args : args.filter((a) => a !== text && !(/^(eval|iex|invoke-expression)$/.test(name) || POWERSHELL.test(name))),
     raw: words,
-    assignments: expandAll(assignments),
+    assignments: [...expandAll(assignments), ...lists.flatMap(({ items }) => items)],
     isValue: !!values || !name || declared.length > 0,
     command,
     pipeline,
@@ -159,11 +162,12 @@ function single(command, { pipeline, index, received }, scope, visit) {
 
   if (values) assign(scope, values[0], args);
   if (!name) for (const w of assignments) assign(scope, w.slice(0, w.indexOf("=")), expand(w.slice(w.indexOf("=") + 1), scope));
+  for (const { list, items, append } of lists) assign(scope, list, [...((append && scope.variables[list.toLowerCase()]) || []), ...items]);
   for (const w of declared) assign(scope, w.slice(0, w.indexOf("=")), [w.slice(w.indexOf("=") + 1)]);
   changeFolder(name, args, scope);
 
   if (text !== null) {
-    const inner = pipelines(parse(text, { powershell: POWERSHELL.test(name) }), copy(scope, { depth: scope.depth + 1, powershell: POWERSHELL.test(name), texts: [] }), visit);
+    const inner = pipelines(parse(text, { powershell: innerPower }), copy(scope, { depth: scope.depth + 1, powershell: innerPower, texts: [] }), visit);
     if (inner) return inner;
     if (name === "eval") pipelinesKeepScope(text, scope);
   }
@@ -195,6 +199,8 @@ function turnStack(name, args, scope) {
 /** Follows cd, `cd -`, pushd and popd. */
 function changeFolder(name, args, scope) {
   const before = scope.cwd;
+  // `R:` alone changes the drive on Windows.
+  if (scope.powershell && /^[a-z]:$/.test(name)) return void (scope.cwd = `${name}/`);
   if (/^(pushd|popd)$/.test(name) && !scope.powershell) return turnStack(name, args, scope);
   if (/^(popd|pop-location)$/.test(name)) {
     if (!scope.stack.length) return;

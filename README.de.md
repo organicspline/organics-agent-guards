@@ -1,4 +1,4 @@
-<!-- README.md af9a7b766718 -->
+<!-- README.md 47d7104f77d5 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -114,7 +114,7 @@ Ist die Einstellungsdatei kaputt und nennt sie diesen Guard, fragt dich jeder Au
 
 ### secret-files
 
-**Stoppt:** das Lesen von `.env` und `.env.*`, privaten Schlüsseln (`.key`, `.pem`, `.p12`, `id_rsa` und Ähnliche), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json` und den Anmeldungen von AWS, Docker, kubectl und npm in deinem Benutzerordner, mit den Dateiwerkzeugen oder mit Befehlen wie `cat`, `grep`, `git show` oder `python -c`. Auch das Hochladen mit `curl`, `scp`, `rsync` und Ähnlichem.
+**Stoppt:** das Lesen von `.env` und `.env.*`, privaten Schlüsseln (`.key`, `.pem`, `.p12`, `id_rsa` und Ähnliche), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` und den Anmeldungen von AWS, Docker, kubectl, GitHub und npm in deinem Benutzerordner, mit den Dateiwerkzeugen oder mit Befehlen wie `cat`, `grep`, `git show` oder `python -c`. Auch das Hochladen mit `curl`, `scp`, `rsync` und Ähnlichem.
 
 **Lässt durch:** so eine Datei zu benutzen, ohne sie zu zeigen, zum Beispiel `source .env`, `node --env-file=.env`, `ssh -i key`, eine Zeile anzuhängen, `grep -q '^NAME=' .env` und nur die Namen aufzulisten mit `grep -o '^[A-Z_]*=' .env`. Beispieldateien wie `.env.example` und öffentliche Schlüssel gehen auch.
 
@@ -208,21 +208,22 @@ Der Guard liest den Aufruf des Agenten. Was passiert, nachdem ein Programm gesta
 
 - **Programme, die von selbst Dateien öffnen:** eine Datei aus Blender, After Effects oder Office mit Verknüpfungen zum Server, ein Skript, in dem der Pfad steht, ein Build-Werkzeug mit einer Konfigurationsdatei, ein MCP-Server, der im Aufruf keinen Pfad bekommt.
 - **Zusammengesetzte Pfade:** Texte, die in einem Skript verbunden oder kodiert werden, ein Pfad, der aus einer Datei gelesen wird.
-- **Andere Wege zu denselben Daten:** ein anderer Laufwerksbuchstabe, Einhängepunkt, Rechnername oder eine IP-Adresse, die du nicht eingetragen hast, kurze 8.3-Namen, `ssh` auf den Server.
+- **Andere Wege zu denselben Daten:** ein anderer Laufwerksbuchstabe, Einhängepunkt, Rechnername oder eine IP-Adresse, die du nicht eingetragen hast (ein Kurzname wie `nas`, wenn du `nas.example.lan` eingetragen hast), kurze 8.3-Namen, `ssh`, `ftp://` oder `rsync://` auf den Server, ein Platzhalter, der durch eine Verknüpfung läuft, Suchindizes wie Spotlight.
+- **Nur Namen:** `echo R:/ordner/*` kann weiterhin Dateinamen auflisten.
 - **Was vorher eingerichtet wurde:** Aliase der Shell, Funktionen in deinem Profil, ein Programm, das schon läuft.
 
 Was wirklich schützt: Zugriffsrechte auf dem Server, ein eigenes Konto für den Agenten ohne diese Rechte, ein Laufwerk, das nicht verbunden ist, während der Agent arbeitet, und eine Sicherung. Nimm diesen Guard als zweite Schicht gegen Versehen. Ein Agent, der die Guards für dich einrichtet, muss dir das sagen, bevor du auswählst. Der Setup-Skill ist so geschrieben.
 
 ### Die anderen Guards
 
-- **secret-files:** eine rekursive Suche wie `grep -r` über einen Ordner, in dem auch so eine Datei liegt, die Datei erst kopieren und dann die Kopie lesen, Archive, `printenv`, Variablen, die schon geladen sind, Programme, die ihre Einstellungen ausgeben, und MCP-Werkzeuge. Das Ändern von `.env` über einen Shell-Befehl wird nicht gestoppt. Er kennt nur übliche Namen, trag deine eigenen unter `files` ein.
-- **work-copies:** gewöhnliche Kopien und Klone und Arbeitskopien, die Claude Code selbst anlegt.
-- **untrusted-code:** einen Download, der erst gespeichert und später gestartet wird, Befehle in Variablen, Aliasen, Skripten und `xargs`, Text, den `echo` oder ein anderes Programm per Pipe in eine Shell gibt, `case` in einem `$(...)` in Anführungszeichen, `$'...'` mit einem maskierten Anführungszeichen, Paketmanager des Systems (brew, apt, winget), Docker-Images, Editor-Erweiterungen, `git pull` und was eine Abhängigkeit deines eigenen Projekts tut. Im Modus `review` kann der Agent die Markierung ohne Prüfung setzen.
+- **secret-files:** eine rekursive Suche wie `grep -r` über einen Ordner, in dem auch so eine Datei liegt, die Datei erst kopieren und dann die Kopie lesen, Archive, `printenv`, Editoren, Befehle innerhalb von `su -c` oder eines Containers, Variablen, die schon geladen sind, Programme, die ihre Einstellungen ausgeben, und MCP-Werkzeuge. Das Ändern von `.env` über einen Shell-Befehl wird nicht gestoppt. Er kennt nur übliche Namen, trag deine eigenen unter `files` ein.
+- **work-copies:** gewöhnliche Kopien und Klone, Ziele, die nur aus einer Variable bestehen, und Arbeitskopien, die Claude Code selbst anlegt.
+- **untrusted-code:** einen Download, der erst gespeichert und später gestartet wird, Befehle in Variablen, Aliasen, Skripten und `xargs`, Text, den `echo` oder ein anderes Programm per Pipe in eine Shell gibt, `case` in einem `$(...)` in Anführungszeichen, Paketmanager des Systems (brew, apt, winget), Docker-Images, Editor-Erweiterungen, `git pull` und was eine Abhängigkeit deines eigenen Projekts tut. Im Modus `review` kann der Agent die Markierung ohne Prüfung setzen.
 - **desktop-control:** Klicken und Tippen in ein Terminal, das schon offen ist. Schließ Terminals und bleib am Bildschirm. Andere Server zur Desktop-Steuerung sind nicht abgedeckt.
 - **plain-dash:** Text, der über Shell-Befehle geschrieben wird, und die Chat-Antworten des Agenten.
 - **repo-freshness:** Änderungen, die während einer Sitzung auf dem Remote ankommen.
 - **repo-freshness** benutzt außerdem die Git-Einstellungen des Repositorys, wie jedes `git fetch`. Öffne keinen Ordner, dessen `.git`-Verzeichnis von jemand anderem stammt.
-- **Alle:** Der Agent kann die Einstellungsdatei ändern, wenn du ihn dort schreiben lässt. Du kannst `~/.claude/agent-guards.json` als Ort mit `read-only` eintragen, dann änderst du sie von Hand. Die drei neuen Guards aus 0.2.0 lehnen einen Befehl ab, der zu lang zum Prüfen ist. Claude Code selbst überspringt jeden Guard, der länger als 10 Sekunden braucht.
+- **Alle:** Der Agent kann die Einstellungsdatei ändern, wenn du ihn dort schreiben lässt. Du kannst `~/.claude/agent-guards.json` als Ort mit `read-only` eintragen, dann änderst du sie von Hand. Guards, die Shell-Befehle lesen, lehnen einen Befehl ab, der zu lang zum Prüfen ist. Claude Code selbst überspringt jeden Guard, der länger als 10 Sekunden braucht.
 - **Übersetzungen:** Ein KI-Modell hat die deutsche und die spanische README geschrieben. Beide hat noch kein Muttersprachler geprüft. Weichen sie ab, gilt der englische Text.
 
 ### Getestet mit

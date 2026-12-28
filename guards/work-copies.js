@@ -11,7 +11,7 @@ const { readPlace, locate } = require("./lib/places");
 
 const VALUES = ["-b", "-B", "--reason"];
 
-/** The target of `git worktree add`, and the folder it is relative to. null for everything else. */
+/** The target of `git worktree add` or `move`, and the folder it is relative to. null for everything else. */
 function newWorktree({ name, args, cwd }) {
   if (name !== "git") return null;
   let from = cwd;
@@ -20,7 +20,11 @@ function newWorktree({ name, args, cwd }) {
     if (args[i] === "-C") from = join(from, args[++i] || ".");
     else if (/^(-c|--git-dir|--work-tree|--namespace)$/.test(args[i])) i++;
   }
-  if (args[i] !== "worktree" || args[i + 1] !== "add") return null;
+  if (args[i] !== "worktree" || !/^(add|move)$/.test(args[i + 1])) return null;
+  if (args[i + 1] === "move") {
+    const words = args.slice(i + 2).filter((a) => !a.startsWith("-"));
+    return words.length > 1 ? { target: words[1], from } : null;
+  }
   for (i += 2; i < args.length; i++) {
     if (VALUES.includes(args[i])) i++;
     else if (!args[i].startsWith("-")) return { target: args[i], from };
@@ -36,9 +40,13 @@ function check(event, options = {}) {
 
   const target = walk(command, { cwd: event.cwd || process.cwd(), powershell: event.tool_name === "PowerShell" }, (visited) => {
     const worktree = newWorktree(visited);
-    // An unknown variable or $(mktemp -d) cannot be judged here.
-    if (!worktree || /[$`]|^\(/.test(worktree.target)) return null;
-    return [folder, ...temporary].some((place) => locate(worktree.target, place, worktree.from, { exact: true }) === "inside") ? null : worktree.target;
+    if (!worktree) return null;
+    // Of ../app-$NAME the folder is known. $(mktemp -d) and $DIR/x cannot be judged here.
+    const unknown = worktree.target.search(/[$`]|^\(/);
+    const known = unknown === -1 ? worktree.target : worktree.target.slice(0, unknown).replace(/[^\\/]*$/, "");
+    if (!known) return null;
+    const target = unknown === -1 ? known : `${known}x`;
+    return [folder, ...temporary].some((place) => locate(target, place, worktree.from, { exact: true }) === "inside") ? null : worktree.target;
   });
   if (!target) return null;
   return {

@@ -10,6 +10,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { runGuard } = require("./lib/io");
+const { startClock } = require("./lib/clock");
 const { parse } = require("./lib/shell");
 const { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell } = require("./lib/command");
 
@@ -253,5 +254,8 @@ function check(event, options = {}) {
   };
 }
 
-if (require.main === module) runGuard({ name: "untrusted-code", check });
+if (require.main === module) {
+  startClock();
+  runGuard({ name: "untrusted-code", check });
+}
 module.exports = { check };
