@@ -9,6 +9,7 @@ const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, 
 
 const MAX_DEPTH = 5;
 const MAX_WORDS = 200;
+const MAX_MS = 4000;
 const CD = /^(cd|chdir|pushd|set-location|sl|push-location)$/;
 const DECLARE = /^(export|declare|typeset|local|readonly|set)$/;
 
@@ -60,7 +61,9 @@ function expand(word, scope) {
   return done.concat(open.map(([before, rest]) => before + rest));
 }
 
-const assign = (scope, name, values) => (scope.variables[name.toLowerCase()] = values);
+/** No path is longer. Without a limit A=$A$A doubles until the memory is full. */
+const MAX_LENGTH = 8192;
+const assign = (scope, name, values) => (scope.variables[name.toLowerCase()] = values.map((v) => v.slice(0, MAX_LENGTH)));
 
 /**
  * Calls visit({ name, program, args, raw, command, pipeline, index, cwd, powershell, inShell, inputs, redirects, texts })
@@ -68,7 +71,13 @@ const assign = (scope, name, values) => (scope.variables[name.toLowerCase()] = v
  * command only starts a shell whose program is visited separately. Stops at the first truthy result.
  */
 function walk(source, { cwd, powershell = false }, visit) {
-  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: cwd, stack: [], depth: 0, texts: [] }, visit);
+  // Claude Code skips a guard after 10 seconds. Better to stop earlier and say so.
+  const end = Date.now() + MAX_MS;
+  const inTime = (visited) => {
+    if (Date.now() > end) throw new Error("the command is too long to check");
+    return visit(visited);
+  };
+  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: cwd, stack: [], depth: 0, texts: [] }, inTime);
 }
 
 const copy = (scope, changes) => ({ ...scope, variables: Object.assign(Object.create(null), scope.variables), ...changes });
@@ -161,14 +170,15 @@ function turnStack(name, args, scope) {
   const stay = args.includes("-n");
   const nth = args.find((a) => /^[+-]\d+$/.test(a));
   const at = nth ? (nth[0] === "+" ? Number(nth) : all.length - 1 + Number(nth)) : null;
-  const to = args.find((a) => !/^(-n|[+-]\d+|--)$/.test(a));
+  const word = args.find((a) => !/^(-n|[+-]\d+|--)$/.test(a));
+  const to = word === "-" ? scope.before : word && join(scope.cwd, word);
   let next = all;
   if (name === "popd") next = all.filter((_, i) => i !== (at ?? (stay ? 1 : 0)));
-  else if (to) next = stay ? [all[0], join(all[0], to), ...all.slice(1)] : [join(all[0], to), ...all];
+  else if (to) next = stay ? [all[0], to, ...all.slice(1)] : [to, ...all];
   else if (at !== null) next = [...all.slice(at), ...all.slice(0, at)];
   else if (all.length > 1) next = [all[1], all[0], ...all.slice(2)];
   if (!next.length || (at !== null && (at < 0 || at >= all.length))) return;
-  scope.before = scope.cwd;
+  if (next[0] !== scope.cwd) scope.before = scope.cwd;
   [scope.cwd, scope.stack] = [next[0], next.slice(1)];
 }
 
@@ -201,6 +211,10 @@ function pipelinesKeepScope(text, scope) {
 
 const ABSOLUTE = /^([\\/]|[A-Za-z]:)/;
 /** Joins without touching the disk and without losing a drive or server that this system does not know. */
-const join = (cwd, to) => (ABSOLUTE.test(to) ? nativePath(to) : `${cwd.replace(/[\\/]+$/, "")}/${to}`);
+function join(cwd, to) {
+  if (ABSOLUTE.test(to)) return nativePath(to);
+  const at = `${cwd.replace(/[\\/]$/, "")}/${to}`;
+  return at.length > MAX_LENGTH ? cwd : at;
+}
 
 module.exports = { walk, join, braces, CD };

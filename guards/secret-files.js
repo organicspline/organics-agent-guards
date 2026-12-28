@@ -49,7 +49,7 @@ function clean(p) {
 function fromUrl(word) {
   const url = /^file:(?:\/\/[^/]*)?(\/[^?#]*)/i.exec(word);
   if (url) return url[1].replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ""), "hex").toString("utf8"));
-  return word.replace(/^fileb?:(\/\/)?/i, ""); // aws: file://.env
+  return word.replace(/^file:/i, "");
 }
 
 /** allowPaths names whole folders or files: "fixtures" is not "my-fixtures". */
@@ -58,6 +58,9 @@ const isAllowed = (p, parts) => parts.some((part) => part && `/${p}/`.toLowerCas
 /** Reads a word as path, resolves wildcards on the disk. Returns the secret file it means, or null. */
 function secretIn(word, cwd, options, literal = false) {
   if (!word || word.length > 4096 || word.includes("\n")) return null;
+  // aws reads what follows file:// as it is, also file://keys/x
+  const local = /^fileb?:\/\/(.+)$/i.exec(word)?.[1];
+  if (local && secretIn(local, cwd, options, literal)) return word;
   const at = clean(join(cwd, fromUrl(word)));
   const test = (p) => isSecret(p, list(options.files)) && !isAllowed(p, list(options.allowPaths));
   const orTarget = (p) => {
@@ -112,13 +115,14 @@ const PREFIX = /^(xargs|parallel|stdbuf|busybox|builtin|setsid|caffeinate|ionice
 const UPLOADERS = /^(scp|rsync|sftp|aws|gsutil|gcloud|rclone|az|nc|ncat|netcat|croc|wormhole|transfer)$/;
 
 /** Secret file as a quoted text of a program, such as open(".env"). Loading it with dotenv shows nothing. */
-function secretInText(name, text, cwd, options) {
-  const quotes = /^(node|deno|bun)$/.test(name) ? /(["'`])([^"'`\n]{1,300})\1/g : /(["'])([^"'\n]{1,300})\1/g;
+function secretInText(name, text, cwd, options, depth = 0) {
+  const quotes = /^(node|deno|bun)$/.test(name) ? /(["'`])([^"'`\n]{1,300})\1/g : /(["'])((?:\\.|(?!\1)[^\\\n]){1,300})\1/g;
   const rest = text.replace(LOADER, "");
   for (const [, , word] of rest.matchAll(quotes)) {
     if (namesSecret(word, cwd, options)) return word;
     // os.system("cat .env")
-    if (STARTS.test(text)) for (const part of word.split(/\s+/)) if (namesSecret(part, cwd, options)) return part;
+    const hit = STARTS.test(text) && depth < 3 && walk(word.replace(/\\(["'])/g, "$1"), { cwd }, (v) => leaks(v, options, [], depth + 1));
+    if (hit) return hit;
   }
   return null;
 }
@@ -126,7 +130,7 @@ function secretInText(name, text, cwd, options) {
 const STARTS = /system|exec|spawn|popen|subprocess|check_output|qx/i;
 
 /** A call that loads the file into the environment, or only asks whether it exists. One level of parentheses inside. */
-const LOADER = /(load_dotenv|loadEnvFile|dotenv["'`]?\)?\.config)\((?:[^()]|\([^()]*\))*\)(?!\s*\.parsed)|(existsSync|\.exists|\.isfile)\(\s*(["'`])[^"'`\n]*\3\s*\)/g;
+const LOADER = /(load_dotenv|loadEnvFile)\((?:[^()]|\([^()]*\))*\)|(?<=^|[;\n{]\s*)(?:require\(["'`]dotenv["'`]\)|dotenv)\.config\([^()]*\)(?=\s*(?:[;\n}]|$))|(existsSync|\.exists|\.isfile)\(\s*(["'`])[^"'`\n]*\3\s*\)/g;
 
 /** Tells a file name from prose, slices such as [2:-1] and patterns such as process\.env. */
 function namesSecret(word, cwd, options) {
@@ -134,7 +138,8 @@ function namesSecret(word, cwd, options) {
   if (/[\s`(](~?\/|\.{1,2}\/|\.env)/.test(word)) return false; // "see ~/x/.env", but not "My App/.env"
   if (secretIn(word, cwd, options, true)) return true;
   // As a pattern only when its last part has letters: ".env*", but not ".*?"
-  return /[*?]/.test(word) && !/[[\]()|<>\s]/.test(word) && /[a-z][^\\/]*$/i.test(word) && !!secretIn(word, cwd, options);
+  if (/[()|<>\s]/.test(word) || (/[[\]]/.test(word) && !/(^|[\\/])\.[a-z[][^\\/]*$/i.test(word))) return false;
+  return /[*?[]/.test(word) && /[a-z][^\\/]*$/i.test(word) && !!secretIn(word, cwd, options);
 }
 
 /** grep -o '^[A-Z_]*=' shows the names in an .env file, not the values. Any other option or pattern: no. */
@@ -152,7 +157,7 @@ function matches(pattern, text) {
   }
 }
 
-function filesOf(name, args, piped) {
+function filesOf(name, args, piped, cwd) {
   if (!SEARCHERS.test(name)) return args.filter((a) => !a.startsWith("-") || a.includes("=")).flatMap((a) => (/^-|^if=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : [a]));
   if (/^(select-string|sls)$/.test(name)) {
     const isPath = (a) => /^-(path|literalpath)$/i.test(a ?? "");
@@ -166,8 +171,9 @@ function filesOf(name, args, piped) {
   const isNumber = (i) => /^(ag|ack)$/.test(name) && /^-[ABC]$/.test(args[i - 1] ?? "") && /^\d+$/.test(args[i]);
   const files = operands(args.filter((a, i) => !jqValue(i, /^--(arg|argjson|rawfile|slurpfile)$/) && !isNumber(i)), valuesOf(name));
   if (name === "yq" && /^(eval|e|eval-all|ea)$/.test(files[0])) files.shift();
-  // yq with one word reads it as a file, unless something is piped in.
-  if (!args.some((a) => SCRIPT_OPTION.test(a)) && !(name === "yq" && files.length === 1 && !piped)) files.shift();
+  // yq takes the first word as a file if there is one with this name, or if nothing else is there to read.
+  const isFile = name === "yq" && files.length > 0 && (fs.existsSync(join(cwd, files[0])) || (files.length === 1 && !piped));
+  if (!args.some((a) => SCRIPT_OPTION.test(a)) && !isFile) files.shift();
   if (name === "jq") files.push(...args.filter((a, i) => /^--(rawfile|slurpfile)$/.test(args[i - 2] ?? "")));
   if (name === "ag") {
     const patterns = args.flatMap((a, i) => (/^(-G|--file-search-regex)$/.test(args[i - 1] ?? "") ? [a] : /^-G./.test(a) ? [a.slice(2)] : []));
@@ -182,7 +188,7 @@ function filesOf(name, args, piped) {
 }
 
 /** Returns the secret file whose content this command prints or sends, or null. */
-function leaks(visited, options, pipelineSecrets) {
+function leaks(visited, options, pipelineSecrets, depth = 0) {
   let { name, args } = visited;
   const { cwd, inputs, texts, command } = visited;
   const find = (words) => words.map((w) => secretIn(w, cwd, options)).find(Boolean) ?? null;
@@ -203,7 +209,7 @@ function leaks(visited, options, pipelineSecrets) {
   if (/^(sed|perl)$/.test(name) && args.some((a) => /^-[a-z]*i|^--in-place/.test(a))) return null;
   if (name === "tee") return null; // writes its files, what it reads was checked above
   if (name === "diff" && args.some((a) => /^(-q|--brief)$/.test(a))) return null;
-  if (prints({ name, powershell: visited.powershell }) || (SEARCHERS.test(name) && name !== "perl")) return find(filesOf(name, args, visited.index > 0 || inputs.length > 0));
+  if (prints({ name, powershell: visited.powershell }) || (SEARCHERS.test(name) && name !== "perl")) return find(filesOf(name, args, visited.index > 0 || inputs.length > 0, cwd));
   if (name === "find") {
     const at = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
     const run = at === -1 ? "" : baseName(args[at + 1] || "");
@@ -236,14 +242,14 @@ function leaks(visited, options, pipelineSecrets) {
   if (name === "gh" && args[0] === "gist") return find(args.slice(1));
   if (INTERPRETER.test(name) || name === "deno" || name === "bun") {
     const isInline = (a) => (/^python|^py$/.test(name) ? /^-[a-zA-Z]*c$/ : /^-[a-zA-Z]*[ceEp]$|^--(eval|print|command)$|^-command$/i).test(a ?? "");
-    const programs = args.filter((a, i) => isInline(args[i - 1]) && !a.startsWith("-"));
+    const programs = args.filter((a, i) => isInline(args[i - 1]));
     const joined = args.filter((a) => /^--(eval|print)=/.test(a));
-    for (const text of [...programs, ...joined, ...texts]) {
-      const hit = secretInText(name, text, cwd, options);
+    for (const text of [...(programs.length ? args : joined), ...texts]) {
+      const hit = secretInText(name, text, cwd, options, depth);
       if (hit) return hit;
     }
     // The file may also be an argument of the program: python -c "..." .env
-    if (programs.length) return find(args.filter((a) => !programs.includes(a) && !a.startsWith("-")));
+    if (programs.length) return find(args.filter((a) => !(programs.includes(a) && /[\s()[\]{};'"]/.test(a)) && !a.startsWith("-")));
   }
   return null;
 }
@@ -264,7 +270,7 @@ function check(event, options = {}) {
   else if (event.tool_name === "Grep" && input.output_mode === "content") {
     const globs = braces(String(input.glob || ""));
     // Too many combinations to look at each one.
-    const tooMany = globs.length === 1 && /\{[^{}]*,[^{}]*\}/.test(globs[0]);
+    const tooMany = globs.some((g) => /\{[^{}]*,[^{}]*\}/.test(g));
     hit = secretIn(String(input.path || ""), cwd, options) || (tooMany && input.glob) || globs.flatMap((g) => [g, ...g.split(/[\s,]+/)]).map((g) => secretIn(g, String(input.path || cwd), options)).find(Boolean);
   }
   if (!hit) return null;

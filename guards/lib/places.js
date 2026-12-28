@@ -119,7 +119,7 @@ function readPlace(text, platform = process.platform) {
 }
 
 const mentions = (text, place) => {
-  const t = String(text).normalize("NFC").replace(/^(~)(?=[\\/])|(?<=[\s"'=(:,@])~(?=[\\/])|\$HOME\b|\$\{HOME\}|\$env:USERPROFILE\b|%USERPROFILE%/gi, () => os.homedir());
+  const t = String(text).normalize("NFC").replace(/([\\/])[\\/]{2,}/g, "$1$1").replace(/^(~)(?=[\\/])|(?<=[\s"'=(:,@])~(?=[\\/])|\$HOME\b|\$\{HOME\}|\$env:USERPROFILE\b|%USERPROFILE%/gi, () => os.homedir());
   return place.regexes.some((r) => r.test(t));
 };
 
@@ -155,7 +155,7 @@ function candidates(word) {
   if (word.includes("=")) out.push(word.slice(word.indexOf("=") + 1));
   if (/^-\w./.test(word)) out.push(word.slice(2));
   if (/^[@<(]/.test(word)) out.push(word.replace(/^[@<(]+/, ""));
-  if (/[:,@]/.test(word)) out.push(...word.split(/[:,@]/));
+  if (/[:,@]/.test(word)) out.push(...word.split(/(?<!^[A-Za-z]):|[,@]/)); // not C:/x
   return [...new Set(out)].filter((w) => w && !/^-/.test(w));
 }
 

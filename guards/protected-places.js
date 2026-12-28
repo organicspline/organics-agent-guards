@@ -73,13 +73,16 @@ const textsMatter = ({ pipeline, name }) => pipeline.some((c) => INTERPRETER.tes
 
 /** Quoted relative paths in a program, such as open("../share/a.txt"). Comments and patterns such as /* are none. */
 const quotedPaths = (text) => [...text.matchAll(/(["'])([^"'\n]*[\\/][^"'\n]*)\1/g)].map((m) => m[2]);
-const COMMENT = /^\s*\/\*|\*\/(\s|$)|^\s*\/\/\s|[<>{};]/;
+const COMMENT = /^\s*\/\*|\*\/(\s|$)|^\s*\/\/\s/;
 
 function pathsIn(text, pipeline) {
   const takesWords = pipeline.some((c) => /^(xargs|parallel|ssh|cmd|eval)$/.test(nameOf(c)));
-  const words = [...quotedPaths(text).filter((w) => !COMMENT.test(w)), ...(takesWords ? [...text.split("\n").map((l) => l.trim().replace(/\\ /g, " ")), ...text.split(/\s+/)] : [])];
+  const words = [...quotedPaths(text).filter((w) => !COMMENT.test(w)).map((w) => w.replace(/\$?\{[^]*$/, "")), ...(takesWords ? [...text.split("\n").map((l) => l.trim().replace(/\\ /g, " ")), ...text.split(/\s+/)] : [])];
   return [...new Set(words)].filter((w) => w && !/^[\\/*?.\s]+$/.test(w));
 }
+
+/** The programs in python -c "..." and node -e "...". */
+const programsIn = ({ name, args }) => (INTERPRETER.test(name) || name === "deno" || name === "bun" ? args.filter((a) => /["']/.test(a)) : []);
 
 /** What a command does with the place: null, or a short text. */
 function touches(place, visited, readOnly) {
@@ -95,7 +98,7 @@ function touches(place, visited, readOnly) {
 
   const where = args.map(at);
   const programText = (command.texts.length || texts.length) && textsMatter(visited) && texts.some((t) => mentions(t, place) || pathsIn(t, visited.pipeline).some((w) => at(w) === "inside"));
-  const inPlace = where.includes("inside");
+  const inPlace = where.includes("inside") || programsIn(visited).some((t) => pathsIn(t, []).some((w) => at(w) === "inside"));
   // <(find ...) and <<< "path" hand over names. A plain `<` only reads.
   const named = inputs.some((w) => (/^[$<]?\(/.test(w) || command.texts.includes(w)) && mentions(w, place));
   const programItself = !visited.isValue && /[\\/]/.test(visited.raw[0] || "") && at(visited.program) === "inside";

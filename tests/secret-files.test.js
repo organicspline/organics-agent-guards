@@ -90,6 +90,18 @@ const STOPPED = [
   "node -e \"require('child_process').execSync('head -5 ./.env', { stdio: 'inherit' })\"",
   "python3 -c \"import glob; [print(open(f).read()) for f in glob.glob('app/[ab]/.env')]\"",
   "cat ca-key.pem",
+  "python3 -c \"os.system('cat .e*')\"",
+  "python3 -c \"os.system('cat .[e]nv')\"",
+  "python3 -c \"subprocess.run('bash -c \\\"cat .env\\\"', shell=True)\"",
+  "python3 -c \"open(glob.glob('.en[v]')[0])\"",
+  "aws ssm put-parameter --value file://keys/id_rsa",
+  "yq server.key a.yaml",
+  "perl -ne 'print' -e .env",
+  "perl -pe 1 -E .env",
+  "node -e '-1; console.log(fs.readFileSync(\".env\",\"utf8\"))'",
+  "python3 -c \"os.system('cat<.env')\"",
+  "python3 -c \"os.system('cat .env;ls')\"",
+  "node -e \"const c = require('dotenv').config({ path: '.env' }); console.log(c)\"",
   "cat server-cert-key.pem",
   "cat service-account-example-prod.json",
   "git blame -s .env",
@@ -183,7 +195,8 @@ const FINE = [
   "cat src/*",
   "rg -g '!.env' KEY",
   "cat package.json | jq .env",
-  "cat values.yaml | yq .env",
+  "cat values.yaml | yq .env.local",
+  "node -e \"require('dotenv').config({ path: '.env' }); start()\"",
   "python3 - <<'EOF'\nos.system('ls'); t = 'see [[2026-notes]]. [abc-def], x'\nEOF",
   "ag -A 3 '.env' src",
   "ag -G '\\.ts$' KEY",
@@ -195,7 +208,7 @@ const FINE = [
   "python3 -c \"import os; print(os.path.exists('.env'))\"",
   "aws eks update-kubeconfig --name dev --kubeconfig ~/.kube/config",
   "jq --arg file '.env' '.[$file]' manifest.json",
-  "yq eval '.env' values.yaml",
+  "yq eval '.env.local' values.yaml",
   "diff -q .env.example .env",
   "grep --after-context 2 -F '.env' README.md",
   "type .env",
@@ -236,6 +249,7 @@ test("Read and Grep", () => {
   assert.equal(tool("Grep", { pattern: "KEY", glob: "*.ts,.env", output_mode: "content" }), "deny");
   assert.equal(tool("Grep", { pattern: "KEY", glob: "*.{ts,tsx}", output_mode: "content" }), null);
   assert.equal(tool("Grep", { pattern: "KEY", glob: "{a,{b,.env}}", output_mode: "content" }), "deny");
+  assert.equal(tool("Grep", { pattern: "KEY", glob: `{${Array(300).fill("a").join(",")},.env}`, output_mode: "content" }), "deny");
   assert.equal(tool("Grep", { pattern: "KEY", glob: ".env*" }), null);
 });
 test("a link to a secret file", (t) => {

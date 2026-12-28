@@ -165,3 +165,10 @@ test("every guard file has a hook", () => {
   const hooks = fs.readFileSync(path.join(__dirname, "..", "hooks", "hooks.json"), "utf8");
   for (const f of fs.readdirSync(path.join(__dirname, "..", "guards")).filter((n) => n.endsWith(".js"))) assert.ok(hooks.includes(`/guards/${f}`), f);
 });
+test("protected-places denies what it cannot read to the end, in time", () => {
+  for (const command of ["$(".repeat(2000), "cd a;".repeat(20000)]) {
+    const start = Date.now();
+    assert.equal(decision(run("protected-places", { ...inPlace, tool_input: { command } }, protect)), "deny");
+    assert.ok(Date.now() - start < 9000);
+  }
+});

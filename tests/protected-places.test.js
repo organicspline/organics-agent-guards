@@ -86,6 +86,8 @@ const BLOCKED = [
   "python3 - <<'EOF'\nopen('../Team Share/jobs/a (1)/plan, new.txt')\nEOF",
   "python3 - <<'EOF'\nglob.glob('../Team*/jobs/*')\nEOF",
   `python3 - <<'EOF'\n${Array.from({ length: 300 }, (_, i) => `x = 'a/${i}'`).join("\n")}\nopen('../Team Share/jobs/a')\nEOF`,
+  "python3 - <<'EOF'\nopen(f'../Team Share/jobs/{name}.txt')\nEOF",
+  "node -e 'fs.readFileSync(\"../Team Share/jobs/a;b.txt\")'",
   "xargs -I {} cat {} <<'EOF'\n../Team Share/jobs/a/plan.txt\nEOF",
   ...(links ? ["xargs cat <<'EOF'\nlink/a/plan.txt\nEOF", "echo link/a/plan.txt | xargs cat"] : []),
   "cat <<'EOF' | bash\nls 'R:/'\nEOF",
@@ -102,6 +104,8 @@ const BLOCKED = [
   "git clone 'R:/repo'",
   "git commit -F 'R:/message.txt'",
   "pushd '../Team Share'; pushd /tmp; popd -0; popd; cat jobs/a/plan.txt",
+  "cd '../Team Share'; cd /tmp; pushd -; cat jobs/a/plan.txt",
+  "cd '../Team Share'; cd /tmp; pushd -n /; cd -; cat jobs/a/plan.txt",
   "pushd -n '../Team Share'; popd; cat jobs/a/plan.txt",
   "pushd '../Team Share'; pushd /tmp; pushd /; popd +1; popd; cat jobs/a/plan.txt",
   "cd '../Team Share' && pushd -n /tmp && cat jobs/a/plan.txt",
@@ -112,7 +116,9 @@ const BLOCKED = [
   "gh pr create --title x --body-file 'R:/a.md'",
   "cd ../other && cd - && cd '../Team Share' && cat jobs/a/plan.txt",
   "pushd '../Team Share'; pushd ../work; popd; cat jobs/a/plan.txt",
-  ...(links ? ["cat link/a/plan.txt", "ls link", "cat link/../jobs/a/plan.txt", "cd link && ls"] : []),
+  ...(links ? ["cat link/a/plan.txt", "ls link", "cd link && ls"] : []),
+  // Windows drops link/.. from the path before it looks at the link.
+  ...(links && process.platform !== "win32" ? ["cat link/../jobs/a/plan.txt"] : []),
   ...(process.platform === "win32" ? ["ls /r/", "cat /r/clients/a.txt"] : []),
 ];
 for (const command of BLOCKED) test(`block stops: ${show(command).slice(0, 200)}`, () => assert.equal(run(command), "deny"));
@@ -309,6 +315,7 @@ test("file tools", () => {
 test("a session that runs inside a protected place", () => {
   assert.equal(run("ls", { cwd: share }), "deny");
   assert.equal(run(`cd "${D}/work" && ls`, { cwd: share }), null);
+  assert.equal(run("cd C:/work && ls", { cwd: share }), null);
   assert.equal(readOnly("ls", { cwd: share }), null);
   assert.equal(readOnly("touch x", { cwd: share }), "deny");
 });
