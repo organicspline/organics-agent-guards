@@ -1,4 +1,4 @@
-<!-- README.md 4a22ed33c885 -->
+<!-- README.md fab2197e203b -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -167,7 +167,7 @@ Das fangen die Guards nicht ab:
 
 ### Getestet mit
 
-Automatische Tests laufen mit `node --test`. In einer früheren, privaten Version auf macOS und Windows benutzt. Die automatischen Tests dieser Version laufen auf macOS, Windows und Linux fehlerfrei durch. Der Desktop-Guard wurde nur mit simulierten Aufrufen getestet. Codex und andere Agenten werden nicht unterstützt.
+Automatische Tests laufen mit `node --test`. In einer früheren, privaten Version auf macOS und Windows benutzt. Die automatischen Tests dieser Version laufen auf macOS, Windows und Linux fehlerfrei durch. Auf macOS wurden Installation, Entfernen, alle vier Guards und die Rückfrage bei `"mode": "ask"` auch in echten Sitzungen von Claude Code ausprobiert. Der Desktop-Guard lief dabei gegen einen Ersatzserver, nicht gegen das echte Windows-MCP. Codex und andere Agenten werden nicht unterstützt.
 
 **Wenn du dieses Repository scannst:** Scanner, die nach Mustern suchen, melden es als gefährlich, weil die Tests und diese README die Befehle enthalten, die die Guards stoppen.
 

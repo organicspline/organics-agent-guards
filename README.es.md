@@ -1,4 +1,4 @@
-<!-- README.md 4a22ed33c885 -->
+<!-- README.md fab2197e203b -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -167,7 +167,7 @@ Esto es lo que los guards no detectan:
 
 ### Probado con
 
-Las pruebas automáticas se ejecutan con `node --test`. Usado en macOS y Windows en una versión privada anterior. Las pruebas automáticas de esta versión pasan en macOS, Windows y Linux. El guard de escritorio solo se probó con llamadas simuladas. Codex y otros agentes no son compatibles.
+Las pruebas automáticas se ejecutan con `node --test`. Usado en macOS y Windows en una versión privada anterior. Las pruebas automáticas de esta versión pasan en macOS, Windows y Linux. En macOS también se probaron en sesiones reales de Claude Code la instalación, la desinstalación, los cuatro guards y la pregunta de `"mode": "ask"`. El guard de escritorio se probó allí con un servidor de sustitución, no con el Windows-MCP real. Codex y otros agentes no son compatibles.
 
 **Si escaneas este repositorio:** los escáneres basados en patrones lo señalan como peligroso, porque las pruebas y este README contienen los comandos que los guards detienen.
 

@@ -165,7 +165,7 @@ This is what the guards do not catch:
 
 ### Tested with
 
-Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. The desktop guard was only tested with simulated calls. Codex and other agents are not supported.
+Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. On macOS, installation, removal, all four guards and the prompt of `"mode": "ask"` were also tried in real Claude Code sessions. The desktop guard ran there against a stand-in server, not against the real Windows-MCP. Codex and other agents are not supported.
 
 **If you scan this repository:** pattern-based scanners report it as dangerous, because the tests and this README contain the commands that the guards stop.
 
