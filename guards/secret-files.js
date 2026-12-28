@@ -60,7 +60,7 @@ function fromUrl(word) {
 const isAllowed = (p, parts) => parts.some((part) => part && `/${p}/`.toLowerCase().includes(`/${clean(expandHome(part)).replace(/^\/+|\/+$/g, "")}/`.toLowerCase()));
 
 /** Reads a word as path, resolves wildcards on the disk. Returns the secret file it means, or null. */
-function secretIn(word, cwd, options) {
+function secretIn(word, cwd, options, literal = false) {
   if (!word || word.length > 4096 || word.includes("\n")) return null;
   const at = clean(join(cwd, fromUrl(word)));
   const test = (p) => isSecret(p, list(options.files)) && !isAllowed(p, list(options.allowPaths));
@@ -73,7 +73,7 @@ function secretIn(word, cwd, options) {
       return false;
     }
   };
-  if (!GLOB.test(at)) return orTarget(at) ? word : null;
+  if (literal || !GLOB.test(at)) return orTarget(at) ? word : null;
   const slash = at.lastIndexOf("/");
   const [folder, pattern] = [at.slice(0, slash) || "/", at.slice(slash + 1)];
   const regex = globRegex(pattern);
@@ -117,18 +117,28 @@ const UPLOADERS = /^(scp|rsync|sftp|aws|gsutil|gcloud|rclone|az|nc|ncat|netcat|c
 /** Secret file as a quoted text of a program, such as open(".env"). Loading it with dotenv shows nothing. */
 function secretInText(name, text, cwd, options) {
   const quotes = /^(node|deno|bun)$/.test(name) ? /(["'`])([^"'`\n]{1,300})\1/g : /(["'])([^"'\n]{1,300})\1/g;
-  for (const line of text.split("\n")) {
-    if (/dotenv|loadEnvFile/i.test(line)) continue;
-    for (const [, , word] of line.matchAll(quotes)) {
-      // Prose, slices such as [2:-1] and patterns such as process\.env are no file names.
-      if (/^[^\s[\]()|<>*?]+$/.test(word) && !/^(?![A-Za-z]:).*\w\\{1,2}\./.test(word) && secretIn(word, cwd, options)) return word;
-    }
-  }
+  const rest = text.replace(LOADER, "");
+  for (const [, , word] of rest.matchAll(quotes)) if (namesSecret(word, cwd, options)) return word;
   return null;
 }
 
-/** grep -o '^[A-Z_]*=' shows the names in an .env file, not the values. */
-const onlyNames = (name, args) => GREPS.test(name) && args.some((a) => /^-[a-zA-Z]*o[a-zA-Z]*$/.test(a)) && operands(args, valuesOf(name).filter((o) => o !== "-e"))[0]?.match(/^\^(\[[A-Za-z0-9_-]+\][*+]?){1,2}=$/);
+/** A call that loads the file into the environment, with one level of parentheses inside. */
+const LOADER = /(load_dotenv|loadEnvFile|dotenv["'`]?\)?\.config)\((?:[^()]|\([^()]*\))*\)/g;
+
+/** Tells a file name from prose, slices such as [2:-1] and patterns such as process\.env. */
+function namesSecret(word, cwd, options) {
+  if (/(^|process|meta)\\{1,2}\.env/.test(word)) return false;
+  if (/[\s`(](~?\/|\.{1,2}\/|\.env)/.test(word)) return false; // "see ~/x/.env", but not "My App/.env"
+  if (/[*?]/.test(word) && !/[[\]()|<>\s]/.test(word)) return /(^|[\\/])\.?\w[^\\/]*$/.test(word) && !!secretIn(word, cwd, options);
+  return !!secretIn(word, cwd, options, true);
+}
+
+/** grep -o '^[A-Z_]*=' shows the names in an .env file, not the values. Any other option or pattern: no. */
+function onlyNames(name, args) {
+  if (!GREPS.test(name)) return false;
+  const flags = args.filter((a) => a.startsWith("-"));
+  return flags.some((a) => /o|^--only-matching$/.test(a)) && flags.every((a) => /^-[oEhi]+$|^--only-matching$/.test(a)) && /^\^(\[[A-Za-z0-9_-]+\][*+]?){1,2}=$/.test(args.find((a) => !a.startsWith("-")) || "");
+}
 
 function filesOf(name, args) {
   if (!SEARCHERS.test(name)) return args.filter((a) => !a.startsWith("-") || a.includes("=")).flatMap((a) => (/^-|^if=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : [a]));
@@ -190,12 +200,14 @@ function leaks(visited, options, pipelineSecrets) {
   if (UPLOADERS.test(name)) return find(operands(args, valuesOf(name)));
   if (name === "gh" && args[0] === "gist") return find(args.slice(1));
   if (INTERPRETER.test(name) || name === "deno" || name === "bun") {
-    const inline = args.some((a) => /^-[a-z]*[cep]$|^--(eval|print|command)|^-command$/i.test(a)) ? args.filter((a) => /\W/.test(a) && !a.startsWith("--")) : [];
-    for (const text of [...inline, ...texts]) {
+    const at = args.findIndex((a) => /^-[a-z]*[cep]$|^--(eval|print|command)$|^-command$/i.test(a));
+    const joined = args.filter((a) => /^--(eval|print)=/.test(a));
+    for (const text of [...(at === -1 ? [] : [args[at + 1] || ""]), ...joined, ...texts]) {
       const hit = secretInText(name, text, cwd, options);
       if (hit) return hit;
     }
-    if (inline.length) return find(args.filter((a) => /^[^-\s()[\]{};'"][^\s()[\]{};'"]*$/.test(a)));
+    // The file may also be an argument of the program: python -c "..." .env
+    if (at !== -1) return find(args.filter((a, i) => i !== at + 1 && !a.startsWith("-")));
   }
   return null;
 }

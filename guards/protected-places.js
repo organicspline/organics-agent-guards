@@ -69,8 +69,15 @@ const nameOf = (command) => baseName(unwrap(command.words).words[0] || "");
 /** Heredocs are only a danger when something runs or reads them as more than text. */
 const textsMatter = ({ pipeline, name }) => pipeline.some((c) => INTERPRETER.test(nameOf(c)) || /^(xargs|parallel|ssh|cmd|eval)$/.test(nameOf(c))) || (!/^(cat|tee|git|gh|grep|)$/.test(name) && !FILTERS.test(name) && !READERS.has(name));
 
-/** Quoted relative paths in a program, such as open("../share/a.txt"). */
-const relativePaths = (text) => [...text.matchAll(/(["'])([\w.~ -]*[\\/][\w.~ \\/-]*)\1/g)].slice(0, 200).map((m) => m[2]);
+/** Quoted relative paths in a program, such as open("../share/a.txt"). Comments and patterns such as /* are none. */
+const quotedPaths = (text) => [...text.matchAll(/(["'])([^"'\n]*[\\/][^"'\n]*)\1/g)].map((m) => m[2]);
+const MAX_PATHS = 200;
+
+function pathsIn(text, pipeline) {
+  const takesWords = pipeline.some((c) => /^(xargs|parallel|ssh|cmd|eval)$/.test(nameOf(c)));
+  const words = [...quotedPaths(text), ...(takesWords ? text.split(/\s+/) : [])];
+  return words.filter((w) => w && !/^[\\/*?.\s]+$/.test(w)).slice(0, MAX_PATHS);
+}
 
 /** What a command does with the place: null, or a short text. */
 function touches(place, visited, readOnly) {
@@ -85,7 +92,7 @@ function touches(place, visited, readOnly) {
   const talks = visited.args.length > 0 && !args.length;
 
   const where = args.map(at);
-  const programText = (command.texts.length || texts.length) && textsMatter(visited) && texts.some((t) => mentions(t, place) || relativePaths(t).some((w) => at(w) === "inside"));
+  const programText = (command.texts.length || texts.length) && textsMatter(visited) && texts.some((t) => mentions(t, place) || pathsIn(t, visited.pipeline).some((w) => at(w) === "inside"));
   const inPlace = where.includes("inside");
   // <(find ...) and <<< "path" hand over names. A plain `<` only reads.
   const named = inputs.some((w) => (/^[$<]?\(/.test(w) || command.texts.includes(w)) && mentions(w, place));
