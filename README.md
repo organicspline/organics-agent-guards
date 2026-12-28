@@ -220,7 +220,7 @@ What really protects: access rights on the server, a separate account for the ag
 - **plain-dash:** text written through shell commands, and the agent's chat replies.
 - **repo-freshness:** changes that arrive on the remote during a session.
 - **repo-freshness** also uses the Git settings of the repository, as every `git fetch` does. Do not open a folder whose `.git` directory came from someone else.
-- **All:** the agent can edit the settings file if you let it write there. You can list `~/.claude/agent-guards.json` as a `read-only` place, then you change it by hand. A guard that takes longer than 10 seconds is skipped by Claude Code.
+- **All:** the agent can edit the settings file if you let it write there. You can list `~/.claude/agent-guards.json` as a `read-only` place, then you change it by hand. The three new guards of 0.2.0 deny a command that is too long to check. Claude Code itself skips any guard that takes longer than 10 seconds.
 - **Translations:** an AI model wrote the German and Spanish README. No native speaker has checked them yet. If they differ, the English text counts.
 
 ### Tested with

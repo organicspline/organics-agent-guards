@@ -8,7 +8,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { runGuard, list } = require("./lib/io");
-const { walk, join, braces } = require("./lib/walk");
+const { startClock, walk, join, braces } = require("./lib/walk");
 const { globRegex, GLOB, expandHome } = require("./lib/places");
 const { INTERPRETER, baseName, operands } = require("./lib/command");
 
@@ -115,9 +115,9 @@ const PREFIX = /^(xargs|parallel|stdbuf|busybox|builtin|setsid|caffeinate|ionice
 const UPLOADERS = /^(scp|rsync|sftp|aws|gsutil|gcloud|rclone|az|nc|ncat|netcat|croc|wormhole|transfer)$/;
 
 /** Secret file as a quoted text of a program, such as open(".env"). Loading it with dotenv shows nothing. */
-function secretInText(name, text, cwd, options, depth = 0) {
+function secretInText(name, text, cwd, options, depth = 0, shown = false) {
   const quotes = /^(node|deno|bun)$/.test(name) ? /(["'`])([^"'`\n]{1,300})\1/g : /(["'])((?:\\.|(?!\1)[^\\\n]){1,300})\1/g;
-  const rest = text.replace(LOADER, "");
+  const rest = shown ? text : text.replace(LOADER, "");
   for (const [, , word] of rest.matchAll(quotes)) {
     if (namesSecret(word, cwd, options)) return word;
     // os.system("cat .env")
@@ -130,7 +130,7 @@ function secretInText(name, text, cwd, options, depth = 0) {
 const STARTS = /system|exec|spawn|popen|subprocess|check_output|qx/i;
 
 /** A call that loads the file into the environment, or only asks whether it exists. One level of parentheses inside. */
-const LOADER = /(load_dotenv|loadEnvFile)\((?:[^()]|\([^()]*\))*\)|(?<=^|[;\n{]\s*)(?:require\(["'`]dotenv["'`]\)|dotenv)\.config\([^()]*\)(?=\s*(?:[;\n}]|$))|(existsSync|\.exists|\.isfile)\(\s*(["'`])[^"'`\n]*\3\s*\)/g;
+const LOADER = /(load_dotenv|loadEnvFile)\((?:[^()]|\([^()]*\))*\)|(?<=(?:^|[;{}]|[)"'`]\s*\n)\s*)(?:require\(["'`]dotenv["'`]\)|dotenv)\.config\([^()]*\)(?=\s*(?:[;\n}]|$))|(existsSync|\.exists|\.isfile)\(\s*(["'`])[^"'`\n]*\3\s*\)/g;
 
 /** Tells a file name from prose, slices such as [2:-1] and patterns such as process\.env. */
 function namesSecret(word, cwd, options) {
@@ -245,7 +245,7 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
     const programs = args.filter((a, i) => isInline(args[i - 1]));
     const joined = args.filter((a) => /^--(eval|print)=/.test(a));
     for (const text of [...(programs.length ? args : joined), ...texts]) {
-      const hit = secretInText(name, text, cwd, options, depth);
+      const hit = secretInText(name, text, cwd, options, depth, name === "node" && args.some((a) => /^(-[a-z]*p[a-z]*|--print(=.*)?)$/.test(a)));
       if (hit) return hit;
     }
     // The file may also be an argument of the program: python -c "..." .env
@@ -285,5 +285,8 @@ function check(event, options = {}) {
   };
 }
 
-if (require.main === module) runGuard({ name: "secret-files", check });
+if (require.main === module) {
+  startClock();
+  runGuard({ name: "secret-files", check });
+}
 module.exports = { check, isSecret };

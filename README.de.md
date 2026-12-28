@@ -1,4 +1,4 @@
-<!-- README.md b74d23d399da -->
+<!-- README.md af9a7b766718 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -222,7 +222,7 @@ Was wirklich schützt: Zugriffsrechte auf dem Server, ein eigenes Konto für den
 - **plain-dash:** Text, der über Shell-Befehle geschrieben wird, und die Chat-Antworten des Agenten.
 - **repo-freshness:** Änderungen, die während einer Sitzung auf dem Remote ankommen.
 - **repo-freshness** benutzt außerdem die Git-Einstellungen des Repositorys, wie jedes `git fetch`. Öffne keinen Ordner, dessen `.git`-Verzeichnis von jemand anderem stammt.
-- **Alle:** Der Agent kann die Einstellungsdatei ändern, wenn du ihn dort schreiben lässt. Du kannst `~/.claude/agent-guards.json` als Ort mit `read-only` eintragen, dann änderst du sie von Hand. Braucht ein Guard länger als 10 Sekunden, überspringt Claude Code ihn.
+- **Alle:** Der Agent kann die Einstellungsdatei ändern, wenn du ihn dort schreiben lässt. Du kannst `~/.claude/agent-guards.json` als Ort mit `read-only` eintragen, dann änderst du sie von Hand. Die drei neuen Guards aus 0.2.0 lehnen einen Befehl ab, der zu lang zum Prüfen ist. Claude Code selbst überspringt jeden Guard, der länger als 10 Sekunden braucht.
 - **Übersetzungen:** Ein KI-Modell hat die deutsche und die spanische README geschrieben. Beide hat noch kein Muttersprachler geprüft. Weichen sie ab, gilt der englische Text.
 
 ### Getestet mit

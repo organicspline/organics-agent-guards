@@ -172,3 +172,10 @@ test("protected-places denies what it cannot read to the end, in time", () => {
     assert.ok(Date.now() - start < 9000);
   }
 });
+test("a command that is too long to check does not slip through any guard", () => {
+  const pads = ["cd a;".repeat(200000), "A=xxxxxxxxxx;" + "A=$A$A;".repeat(40), `cd ${"a/".repeat(6000)};`];
+  for (const pad of pads) {
+    const out = run("secret-files", { ...inPlace, tool_input: { command: `${pad} cat .env` } });
+    assert.equal(decision(out), "deny");
+  }
+});

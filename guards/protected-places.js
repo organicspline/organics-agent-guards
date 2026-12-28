@@ -8,7 +8,7 @@
  * The README section "Limits" says what that means. Keep both texts in step.
  */
 const { runGuard } = require("./lib/io");
-const { walk, CD } = require("./lib/walk");
+const { startClock, walk, CD } = require("./lib/walk");
 const { readPlace, mentions, locate } = require("./lib/places");
 const { INTERPRETER, baseName, unwrap } = require("./lib/command");
 
@@ -285,5 +285,8 @@ function check(event, options = {}) {
 
 const hasPlaces = (options) => options.enabled !== false && options.places !== undefined && !(Array.isArray(options.places) && !options.places.length);
 
-if (require.main === module) runGuard({ name: "protected-places", check, failClosed: hasPlaces, offWithoutSettings: true });
+if (require.main === module) {
+  startClock();
+  runGuard({ name: "protected-places", check, failClosed: hasPlaces, offWithoutSettings: true });
+}
 module.exports = { check, readPlaces, MODES };

@@ -13,6 +13,13 @@ function configPath() {
   return at !== -1 && process.argv[at + 1] ? process.argv[at + 1] : path.join(os.userInfo().homedir, ".claude", "agent-guards.json");
 }
 
+/**
+ * For a command that a guard cannot read to its end. Every guard denies it, also those that fail open:
+ * otherwise a long text in front of a command would hide it.
+ */
+const TOO_LONG = "TOO_LONG";
+const tooLong = () => Object.assign(new Error("This command is too long to check"), { code: TOO_LONG });
+
 /** Missing or broken settings mean "defaults", and every guard is on by default. */
 function loadConfig() {
   let raw;
@@ -49,6 +56,7 @@ function decide(permissionDecision, permissionDecisionReason) {
 
 /**
  * Runs one PreToolUse guard. `check(event, options)` returns null or { decision, reason }.
+ * A command that is too long to check is always denied.
  * failClosed: deny when the guard itself breaks. Otherwise the call goes through. Can be a function of the options.
  * offWithoutSettings: this guard does nothing without its settings. If they are there but cannot be read, it asks.
  */
@@ -65,8 +73,9 @@ function runGuard({ name, check, failClosed = false, offWithoutSettings = false 
     const result = check(JSON.parse(fs.readFileSync(0, "utf8")), options);
     if (result) decide(result.decision, `[agent-guards: ${name}] ${result.reason}`);
   } catch (err) {
-    if (typeof failClosed === "function" ? failClosed(options) : failClosed) decide("deny", `[agent-guards: ${name}] The guard could not check this call: ${err.message}`);
+    if (err.code === TOO_LONG) decide("deny", `[agent-guards: ${name}] ${err.message}. Split it into shorter commands.`);
+    else if (typeof failClosed === "function" ? failClosed(options) : failClosed) decide("deny", `[agent-guards: ${name}] The guard could not check this call: ${err.message}`);
   }
 }
 
-module.exports = { configPath, loadConfig, section, list, runGuard };
+module.exports = { tooLong, configPath, loadConfig, section, list, runGuard };

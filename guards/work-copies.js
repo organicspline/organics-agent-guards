@@ -6,7 +6,7 @@
  */
 const os = require("os");
 const { runGuard } = require("./lib/io");
-const { walk, join } = require("./lib/walk");
+const { startClock, walk, join } = require("./lib/walk");
 const { readPlace, locate } = require("./lib/places");
 
 const VALUES = ["-b", "-B", "--reason"];
@@ -47,5 +47,8 @@ function check(event, options = {}) {
   };
 }
 
-if (require.main === module) runGuard({ name: "work-copies", check });
+if (require.main === module) {
+  startClock();
+  runGuard({ name: "work-copies", check });
+}
 module.exports = { check };

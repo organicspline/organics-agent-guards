@@ -5,11 +5,14 @@
  */
 const os = require("os");
 const { parse } = require("./shell");
+const { tooLong } = require("./io");
 const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell } = require("./command");
 
 const MAX_DEPTH = 5;
 const MAX_WORDS = 200;
 const MAX_MS = 4000;
+let deadline = null;
+const startClock = () => (deadline = Date.now() + MAX_MS);
 const CD = /^(cd|chdir|pushd|set-location|sl|push-location)$/;
 const DECLARE = /^(export|declare|typeset|local|readonly|set)$/;
 
@@ -62,8 +65,11 @@ function expand(word, scope) {
 }
 
 /** No path is longer. Without a limit A=$A$A doubles until the memory is full. */
-const MAX_LENGTH = 8192;
-const assign = (scope, name, values) => (scope.variables[name.toLowerCase()] = values.map((v) => v.slice(0, MAX_LENGTH)));
+const MAX_VALUE = 200000;
+function assign(scope, name, values) {
+  if (values.reduce((sum, v) => sum + v.length, 0) > MAX_VALUE) throw tooLong();
+  scope.variables[name.toLowerCase()] = values;
+}
 
 /**
  * Calls visit({ name, program, args, raw, command, pipeline, index, cwd, powershell, inShell, inputs, redirects, texts })
@@ -72,9 +78,10 @@ const assign = (scope, name, values) => (scope.variables[name.toLowerCase()] = v
  */
 function walk(source, { cwd, powershell = false }, visit) {
   // Claude Code skips a guard after 10 seconds. Better to stop earlier and say so.
-  const end = Date.now() + MAX_MS;
+  // A guard is one process for one call, so its clock runs over all walks. See startClock.
+  const end = deadline ?? Date.now() + MAX_MS;
   const inTime = (visited) => {
-    if (Date.now() > end) throw new Error("the command is too long to check");
+    if (Date.now() > end) throw tooLong();
     return visit(visited);
   };
   return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: cwd, stack: [], depth: 0, texts: [] }, inTime);
@@ -214,7 +221,11 @@ const ABSOLUTE = /^([\\/]|[A-Za-z]:)/;
 function join(cwd, to) {
   if (ABSOLUTE.test(to)) return nativePath(to);
   const at = `${cwd.replace(/[\\/]$/, "")}/${to}`;
-  return at.length > MAX_LENGTH ? cwd : at;
+  if (at.length < MAX_LENGTH) return at;
+  const short = at.replace(/([\\/])(?:\.?[\\/])+/g, "$1");
+  if (short.length > MAX_LENGTH) throw tooLong();
+  return short;
 }
+const MAX_LENGTH = 8192;
 
-module.exports = { walk, join, braces, CD };
+module.exports = { startClock, walk, join, braces, CD };
