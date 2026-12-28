@@ -10,51 +10,18 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { runGuard } = require("./lib/io");
+const { startClock } = require("./lib/clock");
 const { parse } = require("./lib/shell");
+const { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell } = require("./lib/command");
 
 const MARKER = "AGENT_GUARDS_REVIEWED";
-const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 const DOWNLOADER = /^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/;
-const INTERPRETER = /^(sh|bash|zsh|dash|ksh|fish|iex|invoke-expression|python[\d.]*|node|perl|ruby|pwsh|powershell)$/;
-const WRAPPER = /^(timeout|sudo|doas|command|exec|nohup|time|nice|env|then|do|else|if|while|until|!|\{)$/;
 const MAX_DEPTH = 4;
-
-const baseName = (word) => word.split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|ps1)$/, "");
 
 const isLocal = (word) =>
   !/(?<!^file):\/\//i.test(word) &&
   !/^git@/.test(word) &&
   (/^(\.{1,2}|~)?([\\/]|$)/.test(word) || /^[A-Za-z]:[\\/]/.test(word) || /^(file|link|workspace):/.test(word) || /\.(whl|tgz|tar\.gz|zip)$/i.test(word));
-
-/** Removes sudo, env, VAR=value and similar prefixes. */
-function unwrap(words) {
-  let i = 0;
-  let reviewed = false;
-  while (i < words.length) {
-    if (ASSIGNMENT.test(words[i])) {
-      if (words[i] === `${MARKER}=1`) reviewed = true;
-      i++;
-    } else if (WRAPPER.test(words[i])) {
-      const wrapper = words[i++];
-      while (i < words.length && words[i].startsWith("-")) {
-        const takesValue = (wrapper === "sudo" && /^-[ugCDhpRrTt]$/.test(words[i])) || (wrapper === "env" && /^-[uC]$/.test(words[i])) || (wrapper === "nice" && words[i] === "-n") || (wrapper === "timeout" && /^-[ks]$/.test(words[i]));
-        i += takesValue ? 2 : 1;
-      }
-      if (wrapper === "timeout") i++; // the duration
-    } else break;
-  }
-  return { words: words.slice(i), reviewed };
-}
-
-/** Arguments that are neither an option nor the value of one of `valueOptions`. */
-function operands(args, valueOptions = []) {
-  const out = [];
-  for (let i = 0; i < args.length; i++) {
-    if (valueOptions.includes(args[i])) i++;
-    else if (!args[i].startsWith("-")) out.push(args[i]);
-  }
-  return out;
-}
 
 const PIP_VALUES = ["-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-i", "--index-url", "--extra-index-url", "-t", "--target", "--python", "-p", "--prefix", "--group"];
 const NODE_VALUES = ["--prefix", "--registry", "--filter", "-F", "-C", "--dir", "--cwd", "-w", "--workspace"];
@@ -180,59 +147,14 @@ function classify(words, cwd) {
   return null;
 }
 
-const SHELL = /^(sh|bash|zsh|dash|ksh|fish|eval|pwsh|powershell|iex|invoke-expression)$/;
-const POWERSHELL = /^(pwsh|powershell|iex|invoke-expression)$/;
 /** $(curl ...), <(curl ...), (irm ...) as an argument */
 const FETCHED = /^[$<]?\(\s*(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i;
-
-const STDIN = /^(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
-/** Per interpreter: options that carry the program, and options that take the next word as their value. */
-const OPTIONS = [
-  [/^(sh|bash|zsh|dash|ksh|fish)$/, /^-[a-z]*c[a-z]*$/i, /^([-+][a-z]*o|--rcfile|--init-file)$/i],
-  [/^(pwsh|powershell)$/, /^-(c|command)$/i, /^-(executionpolicy|ep|ex|inputformat|outputformat|windowstyle|w|workingdirectory|wd|version)$/i],
-  [/^python/, /^-[a-z]*[cm]$/i, /^-[a-z]*[WX]$/],
-  [/^node$/, /^(-[a-z]*[ep]|--eval|--print)$|^--(eval|print)=/, /^(-[rC]|--(require|import|loader|experimental-loader|conditions|input-type))$/],
-  [/^(perl|ruby)$/, /^-[a-z0-9]*e$/i, /^-[Ir]$/],
-];
-
-/**
- * Finds out where an interpreter takes its program from: `text` holds a program given as an argument,
- * `stdin` is true when it is read from there. The first word that is no option decides.
- */
-function programOf(name, args) {
-  if (name === "eval") return { text: args.join(" ") };
-  if (/^(iex|invoke-expression)$/.test(name)) return { text: args.join(" "), stdin: true };
-  const [, inline, takesValue] = OPTIONS.find(([names]) => names.test(name)) || [];
-  const shell = SHELL.test(name);
-  let hasInline = false;
-  let i = 0;
-  for (; i < args.length && /^[-+]./.test(args[i]); i++) {
-    if (args[i] === "--") {
-      i++;
-      break;
-    }
-    if (inline?.test(args[i])) {
-      if (!shell) return {};
-      hasInline = true; // the program is the first word after all options: bash -c -e "..."
-    } else if (shell && !POWERSHELL.test(name) && /^-[a-z]*s[a-z]*$/.test(args[i])) return { stdin: true };
-    if (takesValue?.test(args[i])) i++;
-  }
-  if (POWERSHELL.test(name) && hasInline && args[i] !== "-") return { text: args.slice(i).join(" ") };
-  if (hasInline && !POWERSHELL.test(name)) return { text: args[i] || "" };
-  return { stdin: args[i] === undefined || STDIN.test(args[i]) };
-}
 
 /** Resolves ~ and variables set earlier in the same command, so that `cd` can be followed. */
 const expand = (word, variables) =>
   word.replace(/^~(?=$|[\\/])/, os.homedir()).replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables[a || b] ?? all);
 
-/** Git Bash on Windows writes C:\\work as /c/work. */
-const nativePath = (p, platform = process.platform) => (platform === "win32" ? p.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : p);
-
 const NO_INPUT = { downloads: false, texts: [] };
-
-/** A command and everything in its subshell: all of it writes into the same pipe. */
-const withSubshell = (command) => [command, ...command.subshell.flat().flatMap(withSubshell)];
 
 /** Finds the first unreviewed foreign code in a command line. */
 const findForeign = (source, scope) => foreignInPipelines(parse(source, { powershell: scope.powershell }), scope);
@@ -253,7 +175,7 @@ function foreignInPipelines(pipelines, outer) {
       for (const w of first) scope.variables[w.slice(0, w.indexOf("="))] = w.slice(w.indexOf("=") + 1);
     }
 
-    const reviewed = scope.reviewed || pipeline.some((c) => unwrap(c.words).reviewed);
+    const reviewed = scope.reviewed || pipeline.some((c) => unwrap(c.words).assignments.includes(`${MARKER}=1`));
     let input = scope.input;
     for (const command of pipeline) {
       for (const inner of command.substitutions) {
@@ -332,5 +254,8 @@ function check(event, options = {}) {
   };
 }
 
-if (require.main === module) runGuard({ name: "untrusted-code", check });
-module.exports = { check, nativePath };
+if (require.main === module) {
+  startClock();
+  runGuard({ name: "untrusted-code", check });
+}
+module.exports = { check };
