@@ -245,7 +245,7 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
     const programs = args.filter((a, i) => isInline(args[i - 1]));
     const joined = args.filter((a) => /^--(eval|print)=/.test(a));
     for (const text of [...(programs.length ? args : joined), ...texts]) {
-      const hit = secretInText(name, text, cwd, options, depth, name === "node" && args.some((a) => /^(-[a-z]*p[a-z]*|--print(=.*)?)$/.test(a)));
+      const hit = secretInText(name, text, cwd, options, depth, /^(node|bun|deno)$/.test(name) && args.some((a) => /^(-[a-z]*p[a-z]*|--print(=.*)?)$/.test(a)));
       if (hit) return hit;
     }
     // The file may also be an argument of the program: python -c "..." .env

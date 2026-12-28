@@ -336,6 +336,10 @@ test("without places it does nothing, with an unusable one it asks", () => {
   for (const places of ["projects", ["projects"], [{}], [null], [""], ["\\\\"]]) assert.equal(run("ls", { places }), "ask", JSON.stringify(places));
   assert.equal(run("cat R:/a", { places: "R:" }), "deny");
 });
+test("a long way inside a server stays inside", () => {
+  const command = `cd ${"./".repeat(5000)} && rm a.txt`;
+  assert.equal(check({ tool_name: "Bash", tool_input: { command }, cwd: "//nas/projects" }, { places: PLACES, mode: "read-only" })?.decision, "deny");
+});
 test("only the server is enough", () => {
   assert.equal(run("cat //nas/anything/a", { places: ["\\\\nas"] }), "deny");
   assert.equal(run("cat //other/anything/a", { places: ["\\\\nas"] }), null);

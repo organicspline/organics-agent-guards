@@ -178,4 +178,8 @@ test("a command that is too long to check does not slip through any guard", () =
     const out = run("secret-files", { ...inPlace, tool_input: { command: `${pad} cat .env` } });
     assert.equal(decision(out), "deny");
   }
+  assert.equal(decision(run("secret-files", { ...inPlace, tool_input: { command: "$(".repeat(5000) + "cat .env" } })), "deny");
+  const start = Date.now();
+  assert.equal(decision(run("secret-files", { ...inPlace, tool_input: { command: `cat ${"a* ".repeat(300000)} .env` } })), "deny");
+  assert.ok(Date.now() - start < 9000);
 });

@@ -73,7 +73,8 @@ function runGuard({ name, check, failClosed = false, offWithoutSettings = false 
     const result = check(JSON.parse(fs.readFileSync(0, "utf8")), options);
     if (result) decide(result.decision, `[agent-guards: ${name}] ${result.reason}`);
   } catch (err) {
-    if (err.code === TOO_LONG) decide("deny", `[agent-guards: ${name}] ${err.message}. Split it into shorter commands.`);
+    // RangeError: nested so deep, or grown so long, that Node gave up.
+    if (err.code === TOO_LONG || err instanceof RangeError) decide("deny", `[agent-guards: ${name}] ${tooLong().message}. Split it into shorter commands.`);
     else if (typeof failClosed === "function" ? failClosed(options) : failClosed) decide("deny", `[agent-guards: ${name}] The guard could not check this call: ${err.message}`);
   }
 }

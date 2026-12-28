@@ -90,6 +90,7 @@ const STOPPED = [
   "node -e \"require('child_process').execSync('head -5 ./.env', { stdio: 'inherit' })\"",
   "python3 -c \"import glob; [print(open(f).read()) for f in glob.glob('app/[ab]/.env')]\"",
   "cat ca-key.pem",
+  "bun -p \"require('dotenv').config({ path: '.env' })\"",
   "node -p \"require('dotenv').config({ path: '.env' })\"",
   "node -e \"const c =\\nrequire('dotenv').config({ path: '.env' })\\nconsole.log(c)\"",
   "cd ./././././././././././././.; cat .env",

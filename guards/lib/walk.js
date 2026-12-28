@@ -13,6 +13,9 @@ const MAX_WORDS = 200;
 const MAX_MS = 4000;
 let deadline = null;
 const startClock = () => (deadline = Date.now() + MAX_MS);
+function checkClock() {
+  if (deadline !== null && Date.now() > deadline) throw tooLong();
+}
 const CD = /^(cd|chdir|pushd|set-location|sl|push-location)$/;
 const DECLARE = /^(export|declare|typeset|local|readonly|set)$/;
 
@@ -219,10 +222,11 @@ function pipelinesKeepScope(text, scope) {
 const ABSOLUTE = /^([\\/]|[A-Za-z]:)/;
 /** Joins without touching the disk and without losing a drive or server that this system does not know. */
 function join(cwd, to) {
+  checkClock(); // every word that is judged as a path comes through here
   if (ABSOLUTE.test(to)) return nativePath(to);
   const at = `${cwd.replace(/[\\/]$/, "")}/${to}`;
   if (at.length < MAX_LENGTH) return at;
-  const short = at.replace(/([\\/])(?:\.?[\\/])+/g, "$1");
+  const short = at.replace(/(?<=[^\\/])([\\/])(?:\.?[\\/])+/g, "$1");
   if (short.length > MAX_LENGTH) throw tooLong();
   return short;
 }
