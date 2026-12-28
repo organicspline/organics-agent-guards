@@ -9,7 +9,7 @@ const { runGuard } = require("./lib/io");
 const { walk, join } = require("./lib/walk");
 const { readPlace, locate } = require("./lib/places");
 
-const VALUES = ["-b", "-B", "--reason", "--orphan"];
+const VALUES = ["-b", "-B", "--reason"];
 
 /** The target of `git worktree add`, and the folder it is relative to. null for everything else. */
 function newWorktree({ name, args, cwd }) {

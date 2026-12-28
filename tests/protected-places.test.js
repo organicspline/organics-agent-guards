@@ -99,6 +99,7 @@ const BLOCKED = [
   "git -C '../Team Share/jobs' status",
   "git clone 'R:/repo'",
   "git commit -F 'R:/message.txt'",
+  "git -C 'R:/repo' commit -m x",
   "pushd '../Team Share' && pushd ../work && pushd && cat jobs/a/plan.txt",
   "gh release upload v1 'R:/a.zip'",
   "gh pr create --title x --body-file 'R:/a.md'",
@@ -127,6 +128,8 @@ const ALLOWED = [
   "gh pr create --title x --body 'the files in R:/clients'",
   "git commit -am 'see R:/clients' && git push",
   "git commit --message='see R:/clients'",
+  "git -C . commit -m 'Document R:/notes.txt'",
+  "git commit -m'Document R:/notes.txt'",
   "gh release create v1 --notes 'see R:/clients' dist/a.zip",
   "cd '../Team' ; cd - ; ls",
   "cat > notes.md <<'EOF'\nThe files are in R:\\clients\nEOF",
@@ -178,6 +181,11 @@ const READS = [
   "[ -f 'R:/a.txt' ] && echo yes",
   "rg plan 'R:/' | awk '{print $1}'",
   "diff 'R:/a.txt' a.txt",
+  "cp README.md 'R:/notes.txt' ./dist/",
+  "cp -- 'R:/notes.txt' ./copy.txt",
+  "rsync -av --exclude '*.bak' 'R:/notes.txt' ./dist/",
+  "sort --field-separator=, 'R:/notes.txt'",
+  "git -C . diff --output-indicator-new=X -- 'R:/notes.txt'",
 ];
 for (const command of READS) test(`read-only lets through: ${show(command)}`, () => assert.equal(readOnly(command), null));
 
@@ -188,6 +196,9 @@ const WRITES = [
   "cat a.txt >> 'R:/a.txt'",
   "cat a.txt | tee 'R:/a.txt'",
   "cp a.txt 'R:/'",
+  "cp a.txt -- 'R:/'",
+  "rsync -a copy/ 'R:/a' --exclude x",
+  "rsync -a copy/ 'R:/a' --include x --info y",
   "cp 'R:/a.txt' 'R:/b.txt'",
   "cp -t 'R:/' a.txt",
   "cp -rt 'R:/' a",
@@ -240,13 +251,14 @@ const POWERSHELL_WRITES = [
   "$x = Get-Item R:\\a.txt; $x.Delete()",
   "[IO.File]::Delete('R:\\a.txt')",
   "Copy-Item C:\\a R:\\b -Filter *.txt",
+  "cp C:\\a R:\\b -Filter *.txt",
   "Copy-Item -Destination R:\\b C:\\a",
   "Copy-Item -Dest R:\\b C:\\a",
   "Set-Content R:\\a.txt x",
   "$x = 'R:\\a.txt'; Remove-Item $x",
 ];
 for (const command of POWERSHELL_WRITES) test(`read-only stops in PowerShell: ${show(command)}`, () => assert.equal(readOnly(command, { tool: "PowerShell" }), "deny"));
-for (const command of ["Get-ChildItem R:\\ -Recurse | Select-Object Name", "Copy-Item R:\\a.txt C:\\work", "Get-Content R:\\a.txt | Select-String x"])
+for (const command of ["Get-ChildItem R:\\ -Recurse | Select-Object Name", "Copy-Item R:\\a.txt C:\\work", "Copy-Item -Destination ./copy.txt -Path 'R:/notes.txt'", "Copy-Item -LiteralPath 'R:/notes.txt' -Destination ./copy.txt -WhatIf", "Get-Content R:\\a.txt | Select-String x"])
   test(`read-only lets through in PowerShell: ${show(command)}`, () => assert.equal(readOnly(command, { tool: "PowerShell" }), null));
 
 const tool = (tool_name, tool_input, mode = "block") => check({ tool_name, tool_input, cwd: work }, { mode, places: PLACES })?.decision ?? null;

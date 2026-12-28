@@ -24,23 +24,23 @@ const READERS = new Map(
     "set-location sl push-location pop-location write-output write-host": /^$/,
     find: /^-(delete|exec|execdir|ok|okdir|fprint.*|fls)$/,
     rg: /^--(pre|hostname-bin)/,
-    sort: /^-[a-zA-Z]*[oT]|^--(o|t|co|fi)/,
+    sort: /^-[a-zA-Z]*[oT]|^--(o|t|co)/,
     tree: /^-[a-zA-Z]*[oR]|^--output/,
     file: /^-[a-zA-Z]*C|^--compile/,
   }).flatMap(([names, writes]) => names.split(" ").map((name) => [name, writes]))
 );
 const GIT_READS = /^(status|log|diff|show|ls-files|blame|rev-parse|cat-file)$/;
-const CP_OPTIONS = /^-[aRrpPvfnLHX]+$|^--(recursive|archive|preserve(=.*)?|verbose|no-clobber|force)$|^-([Ll]iteral[Pp]ath|[Pp]ath|[Dd]estination|[Rr]ecurse|[Ff]ilter|[Ee]xclude|[Ii]nclude|[Pp]ass[Tt]hru|[Ff]orce|[Vv]erbose)$/;
 /** Copying out of a read-only place is fine with these options. Others may remove, link or write there. */
+const CP_OPTIONS = /^-[aRrpPvfnLHX]+$|^--(recursive|archive|preserve(=.*)?|verbose|no-clobber|force)?$/;
 const COPY_OPTIONS = {
   cp: CP_OPTIONS,
-  copy: CP_OPTIONS,
-  "copy-item": CP_OPTIONS,
-  cpi: CP_OPTIONS,
   ditto: /^-V$/,
   scp: /^-[rpqC]+$/,
-  rsync: /^-[avzrhPnuptgoDi]+$|^--(progress|stats|dry-run|archive|verbose|human-readable|(exclude|include|info)(=.*)?)$/,
+  rsync: /^-[avzrhPnuptgoDi]+$|^--(progress|stats|dry-run|archive|verbose|human-readable|(exclude|include|info)(=.*)?)?$/,
 };
+const COPY_CMDLET = /^(cp|copy|copy-item|cpi)$/;
+const COPY_CMDLET_OPTIONS = /^-(literalpath|path|destination|recurse|filter|exclude|include|passthru|force|verbose|whatif)$/i;
+
 /** Allowed behind a pipe that comes from a read-only place, because they take their input as text. */
 const FILTERS = /^(sed|awk|tr|tee|uniq|less|more|xxd|base64|select-object|select|sort-object|where-object|where|\?|format-table|ft|format-list|fl|out-string|out-null|out-host|convertto-json|convertto-csv|group-object|compare-object)$/;
 const FILTER_ACTS = /system|getline|[|>(]|\b[we]\b|\/\w*[we]\w*(\s|$|;)|^-[a-z]*i|^--in-place/;
@@ -59,9 +59,11 @@ const PROSE = {
 /** The arguments without text for people, such as a commit message. A path in it is no access. */
 function withoutTalk({ name, args, pipeline }) {
   if (pipeline.length === 1 && /^(echo|printf|write-output|write-host)$/.test(name)) return [];
-  const option = (name === "git" && /^(commit|tag|merge|stash|notes)$/.test(args[0])) || (name === "gh" && /^(pr|issue|release)$/.test(args[0])) ? PROSE[name] : null;
+  let at = 0;
+  while (name === "git" && args[at]?.startsWith("-")) at += /^-[Cc]$/.test(args[at]) ? 2 : 1;
+  const option = (name === "git" && /^(commit|tag|merge|stash|notes)$/.test(args[at])) || (name === "gh" && /^(pr|issue|release)$/.test(args[0])) ? PROSE[name] : null;
   if (!option) return args;
-  return args.filter((a, i) => !option.test(args[i - 1] ?? "") && !(a.startsWith("--") && a.includes("=") && option.test(a.slice(0, a.indexOf("=")))));
+  return args.filter((a, i) => !option.test(args[i - 1] ?? "") && !(name === "git" && i > at && /^-[aesqvn]*m./.test(a)) && !(a.startsWith("--") && a.includes("=") && option.test(a.slice(0, a.indexOf("=")))));
 }
 
 const nameOf = (command) => baseName(unwrap(command.words).words[0] || "");
@@ -113,7 +115,7 @@ function touches(place, visited, readOnly) {
   if (!(inPlace || named || programText || programItself || standing)) return null;
   if (visited.isValue && !programItself) return null; // the use of the variable counts
   if (visited.inShell && !inPlace) return null; // the commands inside are visited one by one
-  const reader = onlyReads({ name, args }, where, standing);
+  const reader = onlyReads({ name, args, powershell }, where);
   if (!reader) return "may change it";
   if (powershell && /\.\w+\s*\(|::/.test(args.join(" "))) return "may change it";
   return null;
@@ -125,22 +127,29 @@ function pathOperands(name, args) {
   return /^(rg|ag|ack|grep|egrep|fgrep|fd)$/.test(name) ? words.slice(1) : words;
 }
 
-function onlyReads({ name, args }, where, standing) {
+function onlyReads({ name, args, powershell }, where) {
   if (READERS.has(name)) return !args.some((a) => READERS.get(name).test(a));
   if (name === "uniq" || name === "xxd") return !args.some((a) => /^-[a-z]*r/.test(a)) && args.filter((a) => !a.startsWith("-")).length < 2;
   if (name === "sed") return args.some((a) => /^-[nE]+$/.test(a) && a.includes("n")) && args.filter((a) => a.startsWith("-")).every((a) => /^-[nE]+$/.test(a)) && /^[\d,$; p]+$/.test(args.find((a) => !a.startsWith("-")) || "");
   if (name === "git") {
     let i = 0;
     while (args[i] === "-C" || args[i] === "--no-pager") i += args[i] === "-C" ? 2 : 1;
-    return GIT_READS.test(args[i]) && !args.some((a) => /^--(output|ext-diff|textconv|filters)|^-O/.test(a));
+    return GIT_READS.test(args[i]) && !args.some((a) => /^--(output(=|$)|ext-diff|textconv|filters)|^-O/.test(a));
   }
-  if (Object.hasOwn(COPY_OPTIONS, name)) {
-    if (args.some((a) => a.startsWith("-") && !COPY_OPTIONS[name].test(a))) return false;
-    if (args.some((a, i) => /^-destination$/i.test(a) && where[i + 1] === "inside")) return false;
-    // Fine as the source: everything in the place comes first, and a target outside of it follows.
-    const inside = where.filter((w, i) => !args[i].startsWith("-")).map((w) => w === "inside");
+  const isIn = (i) => where[i] === "inside";
+  if (powershell && COPY_CMDLET.test(name)) {
+    if (args.some((a) => a.startsWith("-") && !COPY_CMDLET_OPTIONS.test(a))) return false;
+    const target = args.findIndex((a) => /^-destination$/i.test(a));
+    if (target !== -1) return target + 1 < args.length && !isIn(target + 1);
+    // Without -Destination the values of other options could be taken for it: the place must come first.
+    const inside = args.map((a, i) => (a.startsWith("-") ? null : isIn(i))).filter((x) => x !== null);
     const outside = inside.indexOf(false);
     return !inside.includes(true) || (outside > 0 && !inside.slice(outside).includes(true));
+  }
+  if (!powershell && Object.hasOwn(COPY_OPTIONS, name)) {
+    if (args.some((a) => a.startsWith("-") && !COPY_OPTIONS[name].test(a))) return false;
+    const paths = args.map((a, i) => i).filter((i) => !args[i].startsWith("-") && !/^--(exclude|include|info)$/.test(args[i - 1] ?? ""));
+    return paths.length > 1 && !isIn(paths.at(-1)); // the target comes last
   }
   return false;
 }
@@ -150,7 +159,7 @@ function pipesOn(place, visited, seen) {
   const { pipeline, index, name, args } = visited;
   if (seen.pipeline !== pipeline) Object.assign(seen, { pipeline, from: -1 });
   if (seen.from >= 0 && index > seen.from && name) {
-    const fine = READERS.has(name) ? onlyReads(visited, [], false) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a)));
+    const fine = READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a)));
     if (!fine) return "may change it";
   }
   if (seen.from < 0 && (withoutTalk(visited).some((w) => locate(w, place, visited.cwd) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) seen.from = index;

@@ -30,6 +30,7 @@ test("lets the folder, temporary folders and everything else through", () => {
     `git worktree add "${path.join(os.tmpdir(), "x").replace(/\\/g, "/")}"`,
     'git worktree add "$(mktemp -d)"',
     "git worktree list",
+    "git worktree add --orphan -b docs ~/worktrees/docs",
     "git worktree remove ../app-fix",
     "git commit -m 'git worktree add ../x'",
     "git status",
