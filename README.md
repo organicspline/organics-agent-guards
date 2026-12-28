@@ -114,7 +114,7 @@ If the settings file is broken and names this guard, every call asks you until t
 
 **Stops:** reading `.env` and `.env.*`, private keys (`.key`, `.pem`, `.p12`, `id_rsa` and similar), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, and the logins of AWS, Docker, kubectl and npm in your home folder, with the file tools or with commands such as `cat`, `grep`, `git show` or `python -c`. Also uploading them with `curl`, `scp`, `rsync` and similar.
 
-**Lets through:** using such a file without showing it, for example `source .env`, `node --env-file=.env`, `ssh -i key`, `grep -q '^NAME=' .env` and adding a line. Example files such as `.env.example` and public keys are fine too.
+**Lets through:** using such a file without showing it, for example `source .env`, `node --env-file=.env`, `ssh -i key`, adding a line, `grep -q '^NAME=' .env` and listing only the names with `grep -o '^[A-Z_]*=' .env`. Example files such as `.env.example` and public keys are fine too.
 
 ### work-copies
 
@@ -225,7 +225,7 @@ What really protects: access rights on the server, a separate account for the ag
 
 ### Tested with
 
-Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. On macOS, installation, removal, all four guards and the prompt of `"mode": "ask"` were also tried in real Claude Code sessions. The desktop guard ran there against a stand-in server, not against the real Windows-MCP. Codex and other agents are not supported.
+Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. On macOS, installation, removal, the first four guards and the prompt of `"mode": "ask"` were also tried in real Claude Code sessions. The desktop guard ran there against a stand-in server, not against the real Windows-MCP. `protected-places` and `secret-files` were tried in real sessions on macOS with local folders, not with a real network drive and not on Windows. The new guards also judged about 39,500 commands from earlier sessions, to find false alarms. Codex and other agents are not supported.
 
 **If you scan this repository:** pattern-based scanners report it as dangerous, because the tests and this README contain the commands that the guards stop.
 

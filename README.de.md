@@ -1,4 +1,4 @@
-<!-- README.md fab2197e203b -->
+<!-- README.md b74d23d399da -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -6,14 +6,17 @@
 
 [English](README.md) | Deutsch | [Español](README.es.md)
 
-Vier kleine Hooks für Claude Code. Sie stoppen den Agenten, *bevor* er etwas tut, das du nicht willst, und sagen ihm, was er stattdessen tun soll.
+Sieben kleine Hooks für Claude Code. Sie stoppen den Agenten, *bevor* er etwas tut, das du nicht willst, und sagen ihm, was er stattdessen tun soll.
 
 ![Claude Code soll ein Repository klonen, der Guard untrusted-code stoppt den Befehl](docs/demo.png)
 
 | Guard | Was er tut | Wenn der Guard selbst ausfällt |
 |---|---|---|
+| **protected-places** | Hält den Agenten aus Netzlaufwerken, Servern und Ordnern heraus, die du einträgst. Aus, bis du etwas einträgst | lehnt den Aufruf ab, wenn du einen Ort eingetragen hast |
+| **secret-files** | Stoppt Aufrufe, die dem Agenten den Inhalt von `.env`-Dateien, privaten Schlüsseln und gespeicherten Anmeldungen zeigen oder sie verschicken | lässt den Aufruf durch |
 | **untrusted-code** | Stoppt `git clone`, Paketinstallationen, `npx`, `curl ... \| bash` und Ähnliches, bis die Quelle geprüft wurde | lässt den Aufruf durch |
 | **desktop-control** | Beschränkt [Windows-MCP](https://github.com/CursorTouch/Windows-MCP) auf Ansehen, Klicken und Tippen in Programmen, die du erlaubt hast | lehnt den Aufruf ab |
+| **work-copies** | Hält `git worktree add` in dem einen Ordner, den du gewählt hast. Aus, bis du einen wählst | lässt den Aufruf durch |
 | **repo-freshness** | Sagt dem Agenten beim Start der Sitzung, wenn dein Branch zurückliegt oder abweicht | bleibt still |
 | **plain-dash** | Hält Geviertstriche und andere typografische Striche aus Dateien heraus, die der Agent schreibt | lässt den Aufruf durch |
 
@@ -23,7 +26,8 @@ Reines Node.js, keine Abhängigkeiten, keine Telemetrie. Der einzige Netzzugriff
 
 - **Das ist keine Sandbox.** Die Guards sehen sich Befehle an und fangen häufige Fehler ab. Ein Agent kann sie umgehen, ein geschickt geschriebener Befehl auch.
 - **In der Voreinstellung bestätigt der Agent seine eigene Prüfung.** `untrusted-code` sagt ihm, dass er zuerst die Quelle lesen soll, aber nichts beweist, dass er es getan hat. Setz `"mode": "ask"`, wenn du jedes Mal selbst entscheiden willst.
-- **Nach der Installation sind alle vier Guards an.** Besonders `plain-dash` ist Geschmackssache. Du kannst jeden einzeln abschalten.
+- **`protected-places` sperrt kein Netzlaufwerk ab.** Er liest, was der Agent aufruft. Er sieht nicht, was ein Skript oder ein Programm wie Blender von selbst öffnet, zum Beispiel verknüpfte Dateien auf einem Server. Darf der Agent etwas niemals erreichen, nimm ihm die Zugriffsrechte auf dem Server oder lass ihn unter einem Konto ohne diese Rechte laufen. Siehe [Grenzen](#grenzen).
+- **Nach der Installation sind fünf Guards an.** `protected-places` und `work-copies` warten auf deine Einstellungen. Besonders `plain-dash` ist Geschmackssache. Du kannst jeden einzeln abschalten.
 
 ## Installieren
 
@@ -86,6 +90,38 @@ In PowerShell: `Get-Content examples/git-clone.json | node guards/untrusted-code
 
 Mit den Voreinstellungen enthält die Antwort `"permissionDecision":"deny"` und den Text, den der Agent bekommt. Steht ein harmloser Befehl in der Datei, etwa `git status`, gibt der Guard nichts aus.
 
+### protected-places
+
+```text
+> ls "R:/clients"
+
+[agent-guards: protected-places] The user protected R:\. This call names it.
+Do not look for another way in, for example through a script, another program or another spelling of the path.
+Tell the user what you need from there. They can copy it to another folder or do the step themselves.
+```
+
+Du trägst Laufwerke (`R:\`), Server (`\\nas\projects` oder nur `\\nas`) und Ordner (`/Volumes/Projects`, `~/Private`) ein. Jeder Ort bekommt einen Modus:
+
+| Modus | Bedeutung |
+|---|---|
+| `block` (Voreinstellung) | Der Agent kommt nicht hinein, weder mit seinen Dateiwerkzeugen noch mit einem Befehl, der den Ort nennt |
+| `read-only` | Auflisten, Lesen, Suchen und Herauskopieren geht. Alles andere wird gestoppt, auch Programme, die der Guard nicht als reine Leser kennt |
+| `ask` | Claude Code fragt dich jedes Mal. Ohne Rückfrage, wie bei `claude -p`, wird der Aufruf abgelehnt |
+
+Ein Netzlaufwerk hat meist zwei Namen, das Laufwerk oder den Einhängepunkt und den Serverpfad. **Trag beide ein.** Der Guard folgt `cd`, Variablen, Platzhaltern, Verknüpfungen und den verschiedenen Schreibweisen unter Windows, macOS und Linux. Ein Ort im Text einer Commit-Nachricht ist in Ordnung.
+
+Ist die Einstellungsdatei kaputt und nennt sie diesen Guard, fragt dich jeder Aufruf, bis die Datei repariert ist. **Lies die [Grenzen](#grenzen), bevor du dich darauf verlässt.**
+
+### secret-files
+
+**Stoppt:** das Lesen von `.env` und `.env.*`, privaten Schlüsseln (`.key`, `.pem`, `.p12`, `id_rsa` und Ähnliche), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json` und den Anmeldungen von AWS, Docker, kubectl und npm in deinem Benutzerordner, mit den Dateiwerkzeugen oder mit Befehlen wie `cat`, `grep`, `git show` oder `python -c`. Auch das Hochladen mit `curl`, `scp`, `rsync` und Ähnlichem.
+
+**Lässt durch:** so eine Datei zu benutzen, ohne sie zu zeigen, zum Beispiel `source .env`, `node --env-file=.env`, `ssh -i key`, eine Zeile anzuhängen, `grep -q '^NAME=' .env` und nur die Namen aufzulisten mit `grep -o '^[A-Z_]*=' .env`. Beispieldateien wie `.env.example` und öffentliche Schlüssel gehen auch.
+
+### work-copies
+
+Mit einem `folder` in den Einstellungen geht `git worktree add` nur noch dort und in temporären Ordnern, damit sich keine Kopien neben dem Projekt ansammeln.
+
 ### untrusted-code
 
 ```text
@@ -128,6 +164,12 @@ Prüft nur den Text, der gerade geschrieben wird. Alte Striche in einer Datei bl
 
 ```json
 {
+  "protected-places": {
+    "mode": "block",
+    "places": ["R:\\", "\\\\nas\\projects", { "path": "/Volumes/Archive", "mode": "read-only" }]
+  },
+  "secret-files": { "files": ["*.kdbx"], "allowPaths": ["tests/fixtures"] },
+  "work-copies": { "folder": "~/worktrees" },
   "untrusted-code": { "mode": "ask", "scanCommand": "my-scanner <path>" },
   "desktop-control": {
     "apps": ["Notepad"],
@@ -141,13 +183,18 @@ Prüft nur den Text, der gerade geschrieben wird. Alte Striche in einer Datei bl
 
 | Einstellung | Bedeutung |
 |---|---|
-| `enabled` | `false` schaltet einen Guard ab, geht bei allen vier |
-| `mode` | `"review"` (Voreinstellung): Der Agent prüft und wiederholt den Befehl dann mit einer Markierung. `"ask"`: Claude Code fragt dich. Ohne Rückfrage, wie bei `claude -p`, wird der Aufruf abgelehnt |
+| `enabled` | `false` schaltet einen Guard ab, geht bei allen sieben |
+| `places` | was `protected-places` schützt: vollständige Pfade oder `{ "path": ..., "mode": ... }`. In JSON steht jeder Backslash doppelt |
+| `mode` von `protected-places` | `"block"` (Voreinstellung), `"read-only"` oder `"ask"`, für alle Orte ohne eigenen Modus |
+| `mode` von `secret-files`, `work-copies` | `"block"` (Voreinstellung) oder `"ask"` |
+| `files` | weitere geheime Dateien nach Name oder Pfad, `*` ist erlaubt |
+| `folder` | der eine Ordner für Arbeitskopien |
+| `mode` von `untrusted-code` | `"review"` (Voreinstellung): Der Agent prüft und wiederholt den Befehl dann mit einer Markierung. `"ask"`: Claude Code fragt dich. Ohne Rückfrage, wie bei `claude -p`, wird der Aufruf abgelehnt |
 | `scanCommand` | dein Scanner, steht in der Meldung, bei `review` für den Agenten, bei `ask` für dich. Der Guard führt ihn nicht aus |
 | `apps`, `projects` | Programme, die der Agent öffnen oder zu denen er wechseln darf, überall oder je Projektordner. Schreib den Namen so, wie Windows-MCP ihn bekommt, zum Beispiel `Notepad`, nicht `notepad.exe`. Groß- und Kleinschreibung ist egal |
 | `ignoreServers` | MCP-Server, die fälschlich für Windows-MCP gehalten werden |
 | `ignoreRepos` | Repositorys ohne die Prüfung auf Aktualität |
-| `allowPaths` | Teile von Pfaden, in denen typografische Striche in Ordnung sind |
+| `allowPaths` | Teile von Pfaden, die `plain-dash` oder `secret-files` in Ruhe lässt |
 
 Einstellungen in einem Projektordner werden absichtlich ignoriert. Sonst könnte ein geklontes Repository die Guards abschalten.
 
@@ -155,25 +202,38 @@ Einstellungen in einem Projektordner werden absichtlich ignoriert. Sonst könnte
 
 ## Grenzen
 
-Das fangen die Guards nicht ab:
+### protected-places ist kein Schloss
 
+Der Guard liest den Aufruf des Agenten. Was passiert, nachdem ein Programm gestartet ist, sieht er nicht. Auf diesen Wegen kommt man deshalb weiter an einen geschützten Ort:
+
+- **Programme, die von selbst Dateien öffnen:** eine Datei aus Blender, After Effects oder Office mit Verknüpfungen zum Server, ein Skript, in dem der Pfad steht, ein Build-Werkzeug mit einer Konfigurationsdatei, ein MCP-Server, der im Aufruf keinen Pfad bekommt.
+- **Zusammengesetzte Pfade:** Texte, die in einem Skript verbunden oder kodiert werden, ein Pfad, der aus einer Datei gelesen wird.
+- **Andere Wege zu denselben Daten:** ein anderer Laufwerksbuchstabe, Einhängepunkt, Rechnername oder eine IP-Adresse, die du nicht eingetragen hast, kurze 8.3-Namen, `ssh` auf den Server.
+- **Was vorher eingerichtet wurde:** Aliase der Shell, Funktionen in deinem Profil, ein Programm, das schon läuft.
+
+Was wirklich schützt: Zugriffsrechte auf dem Server, ein eigenes Konto für den Agenten ohne diese Rechte, ein Laufwerk, das nicht verbunden ist, während der Agent arbeitet, und eine Sicherung. Nimm diesen Guard als zweite Schicht gegen Versehen. Ein Agent, der die Guards für dich einrichtet, muss dir das sagen, bevor du auswählst. Der Setup-Skill ist so geschrieben.
+
+### Die anderen Guards
+
+- **secret-files:** eine rekursive Suche wie `grep -r` über einen Ordner, in dem auch so eine Datei liegt, die Datei erst kopieren und dann die Kopie lesen, Archive, `printenv`, Variablen, die schon geladen sind, Programme, die ihre Einstellungen ausgeben, und MCP-Werkzeuge. Das Ändern von `.env` über einen Shell-Befehl wird nicht gestoppt. Er kennt nur übliche Namen, trag deine eigenen unter `files` ein.
+- **work-copies:** gewöhnliche Kopien und Klone und Arbeitskopien, die Claude Code selbst anlegt.
 - **untrusted-code:** einen Download, der erst gespeichert und später gestartet wird, Befehle in Variablen, Aliasen, Skripten und `xargs`, Text, den `echo` oder ein anderes Programm per Pipe in eine Shell gibt, `case` in einem `$(...)` in Anführungszeichen, `$'...'` mit einem maskierten Anführungszeichen, Paketmanager des Systems (brew, apt, winget), Docker-Images, Editor-Erweiterungen, `git pull` und was eine Abhängigkeit deines eigenen Projekts tut. Im Modus `review` kann der Agent die Markierung ohne Prüfung setzen.
 - **desktop-control:** Klicken und Tippen in ein Terminal, das schon offen ist. Schließ Terminals und bleib am Bildschirm. Andere Server zur Desktop-Steuerung sind nicht abgedeckt.
 - **plain-dash:** Text, der über Shell-Befehle geschrieben wird, und die Chat-Antworten des Agenten.
 - **repo-freshness:** Änderungen, die während einer Sitzung auf dem Remote ankommen.
 - **repo-freshness** benutzt außerdem die Git-Einstellungen des Repositorys, wie jedes `git fetch`. Öffne keinen Ordner, dessen `.git`-Verzeichnis von jemand anderem stammt.
-- **Alle:** Der Agent kann die Einstellungsdatei ändern, wenn du ihn dort schreiben lässt.
+- **Alle:** Der Agent kann die Einstellungsdatei ändern, wenn du ihn dort schreiben lässt. Du kannst `~/.claude/agent-guards.json` als Ort mit `read-only` eintragen, dann änderst du sie von Hand. Braucht ein Guard länger als 10 Sekunden, überspringt Claude Code ihn.
 - **Übersetzungen:** Ein KI-Modell hat die deutsche und die spanische README geschrieben. Beide hat noch kein Muttersprachler geprüft. Weichen sie ab, gilt der englische Text.
 
 ### Getestet mit
 
-Automatische Tests laufen mit `node --test`. In einer früheren, privaten Version auf macOS und Windows benutzt. Die automatischen Tests dieser Version laufen auf macOS, Windows und Linux fehlerfrei durch. Auf macOS wurden Installation, Entfernen, alle vier Guards und die Rückfrage bei `"mode": "ask"` auch in echten Sitzungen von Claude Code ausprobiert. Der Desktop-Guard lief dabei gegen einen Ersatzserver, nicht gegen das echte Windows-MCP. Codex und andere Agenten werden nicht unterstützt.
+Automatische Tests laufen mit `node --test`. In einer früheren, privaten Version auf macOS und Windows benutzt. Die automatischen Tests dieser Version laufen auf macOS, Windows und Linux fehlerfrei durch. Auf macOS wurden Installation, Entfernen, die ersten vier Guards und die Rückfrage bei `"mode": "ask"` auch in echten Sitzungen von Claude Code ausprobiert. Der Desktop-Guard lief dabei gegen einen Ersatzserver, nicht gegen das echte Windows-MCP. `protected-places` und `secret-files` wurden in echten Sitzungen auf macOS mit lokalen Ordnern ausprobiert, nicht mit einem echten Netzlaufwerk und nicht unter Windows. Die neuen Guards haben außerdem rund 39.500 Befehle aus früheren Sitzungen beurteilt, um Fehlalarme zu finden. Codex und andere Agenten werden nicht unterstützt.
 
 **Wenn du dieses Repository scannst:** Scanner, die nach Mustern suchen, melden es als gefährlich, weil die Tests und diese README die Befehle enthalten, die die Guards stoppen.
 
 ## Verwandte Projekte
 
-- [cc-safety-net](https://github.com/kenryu42/cc-safety-net) stoppt zerstörerische Befehle, was diese Guards nicht tun
+- [cc-safety-net](https://github.com/kenryu42/cc-safety-net) stoppt zerstörerische Befehle, was diese Guards nur an geschützten Orten tun
 - [sigil](https://github.com/NOMARJ/sigil) und [golden-thread](https://github.com/shaven/golden-thread) scannen, was gleich installiert werden soll
 - [attach-guard](https://github.com/attach-dev/attach-guard) bewertet Pakete vor der Installation mit Punkten
 
