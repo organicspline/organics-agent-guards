@@ -1,5 +1,14 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (2026-12-28)
+
+Three new guards. Two of them do nothing until you set them up, `secret-files` is on right after the update.
+
+- `protected-places` keeps the agent out of network drives, servers and folders that you list, fully, for changes only, or with a question each time. It is no lock: read "Limits" in the README before you rely on it.
+- `secret-files` stops calls that show the agent the content of `.env` files, private keys and stored logins, or send them away. Switch it off with `"secret-files": { "enabled": false }`.
+- `work-copies` keeps `git worktree add` in one folder.
+- The setup skill explains the limits first and looks for network drives. The doctor tests the new guards and lists what is protected.
+
+## 0.1.0 (2026-12-28)
 
 First public version with the guards `plain-dash`, `untrusted-code`, `desktop-control` and `repo-freshness`, a doctor script that also names settings without effect, and a setup skill.
