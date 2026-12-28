@@ -85,6 +85,8 @@ const BLOCKED = [
   "python3 - <<'EOF'\nopen('../Team Share/jobs/a/plan.txt')\nEOF",
   "python3 - <<'EOF'\nopen('../Team Share/jobs/a (1)/plan, new.txt')\nEOF",
   "python3 - <<'EOF'\nglob.glob('../Team*/jobs/*')\nEOF",
+  `python3 - <<'EOF'\n${Array.from({ length: 300 }, (_, i) => `x = 'a/${i}'`).join("\n")}\nopen('../Team Share/jobs/a')\nEOF`,
+  "xargs -I {} cat {} <<'EOF'\n../Team Share/jobs/a/plan.txt\nEOF",
   ...(links ? ["xargs cat <<'EOF'\nlink/a/plan.txt\nEOF", "echo link/a/plan.txt | xargs cat"] : []),
   "cat <<'EOF' | bash\nls 'R:/'\nEOF",
   `rm -rf "${D}"`,
@@ -110,7 +112,7 @@ const BLOCKED = [
   ...(links ? ["cat link/a/plan.txt", "ls link", "cat link/../jobs/a/plan.txt", "cd link && ls"] : []),
   ...(process.platform === "win32" ? ["ls /r/", "cat /r/clients/a.txt"] : []),
 ];
-for (const command of BLOCKED) test(`block stops: ${show(command)}`, () => assert.equal(run(command), "deny"));
+for (const command of BLOCKED) test(`block stops: ${show(command).slice(0, 200)}`, () => assert.equal(run(command), "deny"));
 
 const ALLOWED = [
   "ls",
@@ -142,6 +144,7 @@ const ALLOWED = [
   "tool --color:/x",
   "awk -F: '{print $1}' a.txt",
   "python3 - <<'EOF'\n/** a comment */ x = '/*' ; y = '**/z'\ns.replace(/\\/g, '/')\nEOF",
+  "python3 - <<'EOF'\ns = s.replace('/**\\n * Comment', '/** Other */ x')\nt = '// see below'\nEOF",
   "node -e 'x.replace(/.*/g, \"/\"); /** y */'",
   "echo a 2>&1 >/dev/null",
 ];

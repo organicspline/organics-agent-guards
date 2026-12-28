@@ -73,12 +73,12 @@ const textsMatter = ({ pipeline, name }) => pipeline.some((c) => INTERPRETER.tes
 
 /** Quoted relative paths in a program, such as open("../share/a.txt"). Comments and patterns such as /* are none. */
 const quotedPaths = (text) => [...text.matchAll(/(["'])([^"'\n]*[\\/][^"'\n]*)\1/g)].map((m) => m[2]);
-const MAX_PATHS = 200;
+const COMMENT = /^\s*\/\*|\*\/(\s|$)|^\s*\/\/\s|[<>{};]/;
 
 function pathsIn(text, pipeline) {
   const takesWords = pipeline.some((c) => /^(xargs|parallel|ssh|cmd|eval)$/.test(nameOf(c)));
-  const words = [...quotedPaths(text), ...(takesWords ? text.split(/\s+/) : [])];
-  return words.filter((w) => w && !/^[\\/*?.\s]+$/.test(w)).slice(0, MAX_PATHS);
+  const words = [...quotedPaths(text).filter((w) => !COMMENT.test(w)), ...(takesWords ? [...text.split("\n").map((l) => l.trim().replace(/\\ /g, " ")), ...text.split(/\s+/)] : [])];
+  return [...new Set(words)].filter((w) => w && !/^[\\/*?.\s]+$/.test(w));
 }
 
 /** What a command does with the place: null, or a short text. */

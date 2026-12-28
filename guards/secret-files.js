@@ -117,19 +117,26 @@ const CLOUD = { aws: /\bs3(api)?\b/, gcloud: /\b(storage|scp)\b/, az: /\bstorage
 function secretInText(name, text, cwd, options) {
   const quotes = /^(node|deno|bun)$/.test(name) ? /(["'`])([^"'`\n]{1,300})\1/g : /(["'])([^"'\n]{1,300})\1/g;
   const rest = text.replace(LOADER, "");
-  for (const [, , word] of rest.matchAll(quotes)) if (namesSecret(word, cwd, options)) return word;
+  for (const [, , word] of rest.matchAll(quotes)) {
+    if (namesSecret(word, cwd, options)) return word;
+    // os.system("cat .env")
+    if (STARTS.test(text)) for (const part of word.split(/\s+/)) if (secretIn(part, cwd, options)) return part;
+  }
   return null;
 }
 
+const STARTS = /system|exec|spawn|popen|subprocess|check_output|qx/i;
+
 /** A call that loads the file into the environment, or only asks whether it exists. One level of parentheses inside. */
-const LOADER = /(load_dotenv|loadEnvFile|dotenv["'`]?\)?\.config|existsSync|\.exists|\.isfile)\((?:[^()]|\([^()]*\))*\)/g;
+const LOADER = /(load_dotenv|loadEnvFile|dotenv["'`]?\)?\.config|existsSync|\.exists|\.isfile)\((?:[^()]|\([^()]*\))*\)(?!\s*\.parsed)/g;
 
 /** Tells a file name from prose, slices such as [2:-1] and patterns such as process\.env. */
 function namesSecret(word, cwd, options) {
   if (/(^|process|meta)\\{1,2}\.env/.test(word)) return false;
   if (/[\s`(](~?\/|\.{1,2}\/|\.env)/.test(word)) return false; // "see ~/x/.env", but not "My App/.env"
-  if (/[*?]/.test(word) && !/[[\]()|<>\s]/.test(word)) return /(^|[\\/])\.?\w[^\\/]*$/.test(word) && !!secretIn(word, cwd, options);
-  return !!secretIn(word, cwd, options, true);
+  if (secretIn(word, cwd, options, true)) return true;
+  // As a pattern only when its last part has letters: ".env*", but not ".*?"
+  return /[*?]/.test(word) && !/[()|<>\s]/.test(word) && /[a-z][^\\/]*$/i.test(word) && !!secretIn(word, cwd, options);
 }
 
 /** grep -o '^[A-Z_]*=' shows the names in an .env file, not the values. Any other option or pattern: no. */
@@ -227,14 +234,15 @@ function leaks(visited, options, pipelineSecrets) {
   if (UPLOADERS.test(name)) return find(operands(args, valuesOf(name)));
   if (name === "gh" && args[0] === "gist") return find(args.slice(1));
   if (INTERPRETER.test(name) || name === "deno" || name === "bun") {
-    const at = args.findIndex((a) => /^-[a-z]*[cep]$|^--(eval|print|command)$|^-command$/i.test(a));
+    const isInline = (a) => (/^python|^py$/.test(name) ? /^-[a-zA-Z]*c$/ : /^-[a-zA-Z]*[ceEp]$|^--(eval|print|command)$|^-command$/i).test(a ?? "");
+    const programs = args.filter((a, i) => isInline(args[i - 1]) && !a.startsWith("-"));
     const joined = args.filter((a) => /^--(eval|print)=/.test(a));
-    for (const text of [...(at === -1 ? [] : [args[at + 1] || ""]), ...joined, ...texts]) {
+    for (const text of [...programs, ...joined, ...texts]) {
       const hit = secretInText(name, text, cwd, options);
       if (hit) return hit;
     }
     // The file may also be an argument of the program: python -c "..." .env
-    if (at !== -1) return find(args.filter((a, i) => i !== at + 1 && !a.startsWith("-")));
+    if (programs.length) return find(args.filter((a) => !programs.includes(a) && !a.startsWith("-")));
   }
   return null;
 }
