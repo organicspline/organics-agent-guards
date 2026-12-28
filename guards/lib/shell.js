@@ -27,11 +27,12 @@ const newCommand = () => ({
 /** The text in $'...', where \n and \x41 are escapes. */
 const LETTERS = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v" };
 const ansi = (text) =>
-  text.replace(/\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|([^]))/g, (all, x, u, U, octal, c) => {
+  text.replace(/\\(?:c([^])|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|([^]))/g, (all, control, x, u, U, octal, c) => {
+    if (control !== undefined) return String.fromCharCode(control.toUpperCase().charCodeAt(0) & 31);
     if (c !== undefined) return LETTERS[c] ?? (/[\\'"?]/.test(c) ? c : all);
     const code = parseInt(x ?? u ?? U ?? octal, octal === undefined ? 16 : 8);
     return code <= 0x10ffff ? String.fromCodePoint(code) : all;
-  });
+  }).split("\0")[0]; // bash stops there too
 
 const isEmpty = (command) => Object.values(command).every((list) => !list.length);
 

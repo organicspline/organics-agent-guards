@@ -55,18 +55,19 @@ const RECURSIVE = /^(find|fd|fdfind|rg|ag|ack|tree|du|tar|bsdtar|zip|7z|rsync|di
 /** Others go down only with an option. In PowerShell -r is short for -Recurse, but -Force and -Directory are something else. */
 const POWERSHELL_FLAG = /^-r(e(c(u(r(se?)?)?)?)?)?$|^-(depth|recurse:.*)$|^\/s$/i;
 const FLAGS = Object.entries({
-  "grep egrep fgrep": /^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$/,
-  "ls dir chmod chown chgrp": /^-[a-zA-Z]*R|^--recursive$/,
+  "grep egrep fgrep": /^-[a-zA-Z]*[rR]|^--r(e(c\w*)?)?$|^--der[\w-]*$/,
+  "ls dir chmod chown chgrp": /^-[a-zA-Z]*R|^--r(e(c\w*)?)?$/,
   "eza exa lsd": /^-[a-zA-Z]*[RT]|^--(recurse|tree)$/,
-  "cp scp rm": /^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/,
+  "cp scp rm": /^-[a-zA-Z]*[rRa]|^--r(e(c\w*)?)?$|^--a(r\w*)?$/,
 }).flatMap(([names, flag]) => names.split(" ").map((name) => [name, flag]));
 const FLAG = new Map(FLAGS);
+const DEPTH = { find: /^-maxdepth$/, tree: /^-L$/, fd: /^(-d|--max-depth)$/, fdfind: /^(-d|--max-depth)$/, rg: /^(-d|--max-depth)$/ };
 const goesDown = ({ name, args, powershell }) => {
   // One level deep shows the names in this folder, not what is in the place.
-  const depth = args.findIndex((a) => /^(-maxdepth|-L|--max-depth)$/.test(a));
-  if (/^(find|tree|fd|fdfind|rg)$/.test(name) && depth !== -1 && /^[01]$/.test(args[depth + 1])) return false;
+  const depth = Object.hasOwn(DEPTH, name) ? args.findIndex((a) => DEPTH[name].test(a)) : -1;
+  if (depth !== -1 && /^[01]$/.test(args[depth + 1])) return false;
   if (RECURSIVE.test(name)) return true;
-  if (powershell || /^(copy-item|cpi|get-childitem|gci)$/.test(name)) return /^(cp|copy|copy-item|cpi|ls|dir|get-childitem|gci)$/.test(name) && args.some((a) => POWERSHELL_FLAG.test(a));
+  if (/^(copy-item|cpi|get-childitem|gci)$/.test(name) || (powershell && /^(cp|copy|ls|dir)$/.test(name))) return args.some((a) => POWERSHELL_FLAG.test(a));
   return FLAG.has(name) && args.some((a) => FLAG.get(name).test(a) || (name === "dir" && /^\/s$/i.test(a)));
 };
 
@@ -132,7 +133,7 @@ function touches(place, visited, readOnly) {
   const parent = where.includes("parent") || (locate(".", place, cwd) === "parent" && !pathOperands(name, args).length);
   const recursive = goesDown({ name, args, powershell });
   // What rsync changes is its target. rm, chmod and the like leave the content of a folder alone without -r.
-  const reaches = name === "rsync" ? where.at(-1) === "parent" : powershell || !/^(rm|chmod|chown|chgrp)$/.test(name) || recursive;
+  const reaches = name === "rsync" ? !rsyncOnlyReads(args, where) : powershell || !/^(rm|chmod|chown|chgrp)$/.test(name) || recursive;
   const destroys = (DESTROYERS.test(name) && reaches) || (name === "find" && args.some((a) => READERS.get("find").test(a))) || (name === "git" && args.includes("clean"));
 
   if (!readOnly) {
@@ -149,6 +150,13 @@ function touches(place, visited, readOnly) {
   if (!reader) return "may change it";
   if (powershell && /\.\w+\s*\(|::/.test(args.join(" "))) return "may change it";
   return null;
+}
+
+/** rsync changes its target, and with some options its source. An option that is not known here counts as one of them. */
+function rsyncOnlyReads(args, where) {
+  if (args.some((a) => a.startsWith("-") && !COPY_OPTIONS.rsync.test(a) && !/^--delete(-\w+)?$/.test(a))) return false;
+  const target = copyArguments(args, /^--(exclude|include|info)$/).free.at(-1);
+  return target !== undefined && where[target] !== "parent";
 }
 
 /** Operands without the search pattern of grep-like programs. */

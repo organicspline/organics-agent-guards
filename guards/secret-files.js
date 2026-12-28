@@ -136,6 +136,24 @@ function fromSubstitution(words, cwd, options) {
 
 const isRemote = (word) => word === "-" || /[$`]/.test(word) || /^(?![a-z]:)[^/\\]*:/i.test(word);
 
+/** Fetching files from a server into a folder shows nothing. Only for options that are known, otherwise a value could pass for an operand. */
+const FETCHERS = {
+  scp: { skip: [], values: ["-P", "-i"], flags: /^-[rpqC]+$/ },
+  rsync: { skip: [], values: ["--exclude", "--include"], flags: /^-[avzrhPnut]+$|^--(exclude|include)=|^--(progress|stats|dry-run)$/ },
+  aws: { skip: [/^s3$/, /^(cp|mv|sync)$/], values: ["--exclude", "--include"], flags: /^--(recursive|quiet)$|^--(exclude|include)=/ },
+  gsutil: { skip: [/^(cp|mv|rsync)$/], values: [], flags: /^-r$/ },
+  rclone: { skip: [/^(copy|copyto|sync|move)$/], values: ["--exclude", "--include"], flags: /^--(exclude|include)=/ },
+};
+function isDownload(name, args) {
+  if (!Object.hasOwn(FETCHERS, name)) return false;
+  const { skip, values, flags } = FETCHERS[name];
+  if (args.some((a, i) => a.startsWith("-") && !values.includes(a) && !flags.test(a) && !values.includes(args[i - 1]))) return false;
+  const free = operands(args, values);
+  if (!skip.every((part, i) => part.test(free[i] ?? ""))) return false;
+  const files = free.slice(skip.length);
+  return files.length > 1 && files.slice(0, -1).every(isRemote) && !isRemote(files.at(-1));
+}
+
 /** Get-Content in PowerShell can stand in many places: $x = gc .env, foreach (... in gc .env), [IO.File]::ReadAllText('.env'). */
 const PS_READS = /(?:(?<![\w-])(?:get-content|gc|import-csv)(?![\w-])|(?<=[=(][ \t]{0,9})(?:cat|type)(?![\w-])|\.?Read(?:AllText|AllLines|AllBytes|Lines)\(|OpenText\()([^;|\n}]{0,400})/gi;
 const PS_PIPED = /\|\s*(?:(?:%|foreach-object)\s*\{\s*)?(?:gc|cat|type|get-content)\b\s*(?:-raw\s*)?(?:\$_[\w.]*\s*)?(?=[}|;\n]|$)/gi;
@@ -250,7 +268,8 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
 
   if (/^(select-string|sls)$/.test(name) && args.some((a) => /^-quiet$/i.test(a))) return null;
   if (isQuiet(name, args) || onlyNames(name, args)) return null;
-  if (name === "cut" && /^-d ?= -f ?1$/.test(args.slice(0, -1).join(" "))) return null; // the names
+  // The names in an .env file. -s leaves out lines without "=", such as the inside of a key.
+  if (name === "cut" && /^\.env(\.|$)|\.env$/.test(baseName(args.at(-1) || "")) && /^(-s -d ?= -f ?1|-d ?= -f ?1 -s|-d ?= -s -f ?1)$/.test(args.slice(0, -1).join(" "))) return null;
   if (PRINTERS.test(name) || (SEARCHERS.test(name) && name !== "perl")) {
     const hit = fromSubstitution(args, cwd, options);
     if (hit) return hit;
@@ -294,8 +313,7 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
   }
   if (UPLOADERS.test(name)) {
     const free = operands(args, valuesOf(name)).concat(args.at(-1) === "-" ? ["-"] : []);
-    // Fetching a file from a server into a folder shows nothing.
-    if (/^(scp|rsync|gsutil|aws|rclone)$/.test(name) && !isRemote(free.at(-1) || "") && free.slice(0, -1).some(isRemote)) return null;
+    if (isDownload(name, args)) return null;
     return find(free);
   }
   if (name === "gh" && args[0] === "gist") return find(args.slice(1));
