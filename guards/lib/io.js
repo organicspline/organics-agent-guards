@@ -26,7 +26,7 @@ function loadConfig() {
     if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("expected a JSON object");
     return { config, error: null };
   } catch (err) {
-    return { config: {}, error: err.message };
+    return { config: {}, error: err.message, raw };
   }
 }
 
@@ -49,17 +49,23 @@ function decide(permissionDecision, permissionDecisionReason) {
 
 /**
  * Runs one PreToolUse guard. `check(event, options)` returns null or { decision, reason }.
- * failClosed: deny when the guard itself breaks. Otherwise the call goes through.
+ * failClosed: deny when the guard itself breaks. Otherwise the call goes through. Can be a function of the options.
+ * offWithoutSettings: this guard does nothing without its settings. If they are there but cannot be read, it asks.
  */
-function runGuard({ name, check, failClosed = false }) {
+function runGuard({ name, check, failClosed = false, offWithoutSettings = false }) {
+  let options = {};
   try {
-    const { config } = loadConfig();
-    const options = section(config, name);
+    const { config, error, raw } = loadConfig();
+    if (offWithoutSettings && error && (raw === undefined || raw.includes(name))) {
+      decide("ask", `[agent-guards: ${name}] The settings in ${configPath()} cannot be read (${error}), so this guard does not know what to protect. Repair the file. Until then every call needs your yes.`);
+      return;
+    }
+    options = section(config, name);
     if (options.enabled === false) return;
     const result = check(JSON.parse(fs.readFileSync(0, "utf8")), options);
     if (result) decide(result.decision, `[agent-guards: ${name}] ${result.reason}`);
   } catch (err) {
-    if (failClosed) decide("deny", `[agent-guards: ${name}] The guard could not check this call: ${err.message}`);
+    if (typeof failClosed === "function" ? failClosed(options) : failClosed) decide("deny", `[agent-guards: ${name}] The guard could not check this call: ${err.message}`);
   }
 }
 

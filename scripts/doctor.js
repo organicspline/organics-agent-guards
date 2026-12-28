@@ -5,9 +5,14 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { configPath, loadConfig, section } = require("../guards/lib/io");
+const { readPlace } = require("../guards/lib/places");
+const { readPlaces, MODES } = require("../guards/protected-places");
 
 const DASH = String.fromCharCode(0x2014);
 const SAMPLES = {
+  "protected-places": null, // needs a place, see below
+  "secret-files": { tool_name: "Bash", tool_input: { command: "cat .env.doctor-sample" } },
+  "work-copies": null,
   "plain-dash": { tool_name: "Write", tool_input: { file_path: "sample.md", content: `a ${DASH} b` } },
   "untrusted-code": { tool_name: "Bash", tool_input: { command: "git clone https://example.com/sample" } },
   "desktop-control": { tool_name: "mcp__windows-mcp__PowerShell", tool_input: { command: "whoami" } },
@@ -33,7 +38,16 @@ const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const isList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const LIST = [isList, 'a list such as ["..."]'];
 const ENABLED = { enabled: [(v) => typeof v === "boolean", "true or false, without quotes"] };
+const isPlace = (v) => readPlace(typeof v === "string" ? v : v?.path) !== null && (typeof v === "string" || v.mode === undefined || MODES.includes(v.mode)) && (typeof v === "string" || Object.keys(v).every((k) => k === "path" || k === "mode"));
+const DENY_OR_ASK = [(v) => v === "block" || v === "ask", '"block" or "ask"'];
 const SETTINGS = {
+  "protected-places": {
+    ...ENABLED,
+    mode: [(v) => MODES.includes(v), '"block", "read-only" or "ask"'],
+    places: [(v) => Array.isArray(v) && v.every(isPlace), 'a list of full paths such as ["R:\\\\", { "path": "/Volumes/Projects", "mode": "read-only" }]'],
+  },
+  "secret-files": { ...ENABLED, mode: DENY_OR_ASK, files: LIST, allowPaths: LIST },
+  "work-copies": { ...ENABLED, mode: DENY_OR_ASK, folder: [(v) => readPlace(v) !== null, "one full path"] },
   "untrusted-code": {
     ...ENABLED,
     mode: [(v) => v === "review" || v === "ask", '"review" or "ask"'],
@@ -60,9 +74,17 @@ for (const [name, values] of Object.entries(config)) {
   }
 }
 
+const { places } = readPlaces(section(config, "protected-places"));
+if (places.length) SAMPLES["protected-places"] = { tool_name: "Write", tool_input: { file_path: `${places[0].name}/agent-guards-sample`, content: "" } };
+if (readPlace(section(config, "work-copies").folder)) SAMPLES["work-copies"] = { tool_name: "Bash", tool_input: { command: "git worktree add /agent-guards-sample/x" } };
+
 for (const [name, sample] of Object.entries(SAMPLES)) {
   if (section(config, name).enabled === false) {
     report("off", `${name} is switched off in the settings`);
+    continue;
+  }
+  if (!sample) {
+    report("off", name === "work-copies" ? 'work-copies does nothing until "folder" is set' : 'protected-places does nothing until "places" are set');
     continue;
   }
   const run = spawnSync(process.execPath, [path.join(__dirname, "..", "guards", `${name}.js`), "--settings", configPath()], { input: JSON.stringify({ ...sample, cwd: process.cwd() }), encoding: "utf8" });
@@ -74,5 +96,9 @@ for (const [name, sample] of Object.entries(SAMPLES)) {
 }
 if (section(config, "repo-freshness").enabled === false) report("off", "repo-freshness is switched off in the settings");
 else report("ok", "repo-freshness runs at session start (not tested here)");
+if (places.length && section(config, "protected-places").enabled !== false) {
+  for (const { name, mode } of places) report("ok", `protected: ${name} (${mode})`);
+  report("note", "protected-places reads the agent's calls, not what a program or script opens by itself. The only real lock is the access rights on the server or folder. Tell the user, see README, Limits.");
+}
 console.log(`\nThis checks your settings and the guards in ${path.join(__dirname, "..", "guards")}.\nTo see whether Claude Code loaded them, run /hooks in a session.`);
 process.exit(failed ? 1 : 0);

@@ -1,7 +1,25 @@
 {
-  "description": "Four guards: plain-dash, untrusted-code, desktop-control, repo-freshness",
+  "description": "Seven guards: protected-places, secret-files, untrusted-code, desktop-control, work-copies, repo-freshness, plain-dash",
   "hooks": {
     "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|mcp__.*",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/guards/protected-places.js\"", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Monitor|Read|Grep",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/guards/secret-files.js\"", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Monitor",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/guards/work-copies.js\"", "timeout": 10 }
+        ]
+      },
       {
         "matcher": "Write|Edit|NotebookEdit",
         "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/guards/plain-dash.js\"", "timeout": 10 }]

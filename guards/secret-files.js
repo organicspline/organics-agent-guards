@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+"use strict";
+/**
+ * secret-files: stops calls that put the content of .env files, private keys and stored logins into the
+ * conversation or send them away. Programs may still use such files, for example `node --env-file=.env`.
+ */
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { runGuard, list } = require("./lib/io");
+const { walk, join } = require("./lib/walk");
+const { globRegex, GLOB, expandHome } = require("./lib/places");
+const { INTERPRETER, baseName, operands } = require("./lib/command");
+
+const HARMLESS_ENV = /^\.env\.(example|sample|template|dist|defaults|schema|d\.ts)$|^\.env\..*\.(example|sample|template)$/;
+const PUBLIC_PEM = /(^|[-_.])(cert|certs|certificate|fullchain|chain|ca|cacert|bundle|pub|public)[-_.\d]*(pem|bundle\.pem)$/;
+
+/** Whether a path without wildcards names a file with secrets. */
+function isSecret(file, extra = []) {
+  const p = file.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const name = p.split("/").pop();
+  if (!name) return false;
+  if (/^\.env(\..+)?$/.test(name)) return !HARMLESS_ENV.test(name);
+  if (/\.pem$/.test(name)) return !PUBLIC_PEM.test(name);
+  if (/\.(p12|pfx|key|ppk)$/.test(name) || /^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/.test(name)) return true;
+  if (/^(\.netrc|_netrc|\.pypirc|\.pgpass|\.git-credentials|credentials\.json|application_default_credentials\.json)$/.test(name) || /^service[-_]?account.*\.json$/.test(name)) return true;
+  if (/(^|\/)(\.aws\/credentials|\.kube\/config|\.docker\/config\.json)$/.test(p)) return true;
+  if (name === ".npmrc" && p === `${os.homedir().replace(/\\/g, "/").toLowerCase()}/.npmrc`) return true;
+  return extra.some((entry) => {
+    const wanted = expandHome(entry).replace(/\\/g, "/").toLowerCase();
+    return wanted.includes("/") ? new RegExp(`(^|/)${globRegex(wanted).source.slice(1)}`).test(p) || globRegex(wanted).test(p) : globRegex(wanted).test(name);
+  });
+}
+
+/** Names that a pattern such as .e* or id_* could mean, for files that are not there yet. */
+const TYPICAL = [".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", ".netrc", ".git-credentials", "credentials.json"];
+
+/** Reads a word as path, resolves wildcards on the disk. Returns the secret file it means, or null. */
+function secretIn(word, cwd, options) {
+  if (!word || word.length > 4096 || word.includes("\n")) return null;
+  const at = join(cwd, word);
+  const allowed = (p) => list(options.allowPaths).some((part) => part && p.replace(/\\/g, "/").toLowerCase().includes(part.replace(/\\/g, "/").toLowerCase()));
+  const test = (p) => isSecret(p, list(options.files)) && !allowed(p);
+  if (!GLOB.test(word)) {
+    if (test(at)) return word;
+    try {
+      return fs.lstatSync(at).isSymbolicLink() && test(fs.realpathSync.native(at)) ? word : null;
+    } catch {
+      return null;
+    }
+  }
+  const slash = Math.max(at.lastIndexOf("/"), at.lastIndexOf("\\"));
+  const [folder, pattern] = [at.slice(0, slash), at.slice(slash + 1)];
+  const regex = globRegex(pattern);
+  const hidden = pattern.startsWith(".");
+  if (!/^[*?]/.test(pattern) && TYPICAL.some((n) => regex.test(n) && test(`${folder}/${n}`))) return word;
+  if (/^\*+\.\w+$/.test(pattern) && test(`${folder}/x${pattern.replace(/^\*+/, "")}`)) return word;
+  if (GLOB.test(folder)) return !GLOB.test(pattern) && test(at) ? word : null;
+  try {
+    return fs.readdirSync(folder).some((n) => (hidden || !n.startsWith(".")) && regex.test(n) && test(path.join(folder, n))) ? word : null;
+  } catch {
+    return null;
+  }
+}
+
+const PRINTERS = /^(cat|bat|batcat|tac|nl|head|tail|less|more|most|cut|sort|uniq|strings|xxd|od|hexdump|hd|base64|base32|paste|column|fold|rev|pr|fmt|expand|tr|diff|sdiff|comm|join|dd|tee|get-content|gc|type|format-hex|select-string|sls)$/;
+/** The first operand is a pattern or a script, not a file. */
+const SEARCHERS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack|sed|awk|gawk|mawk|jq|yq|perl|select-string|sls)$/;
+const GREPS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack)$/;
+const GREP_VALUES = ["-A", "-B", "-C", "-m", "-t", "-T", "-g", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--include", "--exclude", "--exclude-dir", "-j", "--threads", "--color", "--colour", "-M", "--sort"];
+const SCRIPT_OPTION = /^(-e|-f|--regexp(=.*)?|--file(=.*)?|--expression(=.*)?|-e.+)$/;
+const QUIET = /^-[a-zA-Z]*[qclL][a-zA-Z]*$|^--(quiet|silent|count|files|files-with-matches|files-without-match|count-matches)$/;
+const PREFIX = /^(xargs|parallel|stdbuf|busybox|builtin|setsid|caffeinate|ionice|unbuffer)$/;
+const UPLOADERS = /^(scp|rsync|sftp|aws|gsutil|gcloud|rclone|az|nc|ncat|netcat|croc|wormhole|transfer)$/;
+
+/** Secret file in the text of a program, such as open(".env"). process.env is no file. */
+function secretInText(text, cwd, options) {
+  for (const [, quoted, bare] of text.matchAll(/["'`]([^"'`\n]{1,300})["'`]|([^\s"'`(),;=<>|&]+)/g)) {
+    const word = quoted ?? bare;
+    if (quoted !== undefined ? secretIn(word, cwd, options) : /[\\/]|^\.env/.test(word) && secretIn(word, cwd, options)) return word;
+  }
+  return null;
+}
+
+function filesOf(name, args) {
+  if (!SEARCHERS.test(name)) return args.filter((a) => !a.startsWith("-") || a.includes("=")).flatMap((a) => (/^-|^if=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : [a]));
+  const files = operands(args, GREPS.test(name) ? [...GREP_VALUES, "-e", "-f"] : name === "awk" || name === "gawk" ? ["-F", "-v", "-f"] : name === "jq" ? ["--indent"] : ["-e", "-f"]);
+  if (!args.some((a) => SCRIPT_OPTION.test(a)) && !/^(select-string|sls)$/.test(name)) files.shift();
+  // rg -g '.env*' and grep --include=.env choose the file by its name
+  args.forEach((a, i) => {
+    const value = /^--(?:i?glob|include)=(.*)$/.exec(a)?.[1] ?? (/^(-g|--i?glob|--include)$/.test(a) ? args[i + 1] : null);
+    if (value && !value.startsWith("!")) files.push(value);
+  });
+  return files;
+}
+
+/** Returns the secret file whose content this command prints or sends, or null. */
+function leaks(visited, options, pipelineSecrets) {
+  let { name, args } = visited;
+  const { cwd, inputs, texts, command } = visited;
+  const find = (words) => words.map((w) => secretIn(w, cwd, options)).find(Boolean) ?? null;
+  while (PREFIX.test(name)) {
+    // xargs cat: the names come through the pipe
+    const viaPipe = /^(xargs|parallel)$/.test(name);
+    const at = args.findIndex((a) => PRINTERS.test(baseName(a)) || SEARCHERS.test(baseName(a)) || PREFIX.test(baseName(a)));
+    if (at === -1) return null;
+    name = baseName(args[at]);
+    args = args.slice(at + 1);
+    if (viaPipe && pipelineSecrets.length && (PRINTERS.test(name) || (SEARCHERS.test(name) && !args.some((a) => QUIET.test(a))))) return pipelineSecrets[0];
+  }
+  const read = find(inputs.filter((w) => !command.texts.includes(w)));
+  if (read && (!name || PRINTERS.test(name) || SEARCHERS.test(name) || UPLOADERS.test(name) || /^(read|while|mapfile|readarray|done|curl)$/.test(name)) && !(GREPS.test(name) && args.some((a) => QUIET.test(a)))) return read;
+
+  if (GREPS.test(name) && args.some((a) => QUIET.test(a))) return null;
+  if (/^(sed|perl)$/.test(name) && args.some((a) => /^-[a-z]*i|^--in-place/.test(a))) return null;
+  if (PRINTERS.test(name) || (SEARCHERS.test(name) && name !== "perl")) return find(filesOf(name, args));
+  if (name === "find") {
+    const at = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
+    const run = at === -1 ? "" : baseName(args[at + 1] || "");
+    if (!(PRINTERS.test(run) || SEARCHERS.test(run) || INTERPRETER.test(run))) return null;
+    return args.slice(at + 2).some((a) => QUIET.test(a)) ? null : find(args.slice(0, at).filter((a) => !a.startsWith("-")));
+  }
+  if (name === "git") {
+    let i = 0;
+    while (args[i]?.startsWith("-")) i += /^-[Cc]$/.test(args[i]) ? 2 : 1;
+    const [sub, ...rest] = args.slice(i);
+    const prints = /^(show|diff|blame|cat-file|annotate)$/.test(sub) || (sub === "log" && rest.some((a) => /^(-p|-u|--patch|-L.*|-[SG].*)$/.test(a) && !/^-[SG]/.test(a))) || (sub === "grep" && !rest.some((a) => QUIET.test(a)));
+    if (!prints || rest.some((a) => /^--(stat|name-only|name-status|numstat|shortstat|quiet)$/.test(a))) return null;
+    return find((sub === "grep" ? filesOf("grep", rest) : rest).map((a) => a.replace(/^[^:/\\]*:(?=[^\\])/, "")));
+  }
+  if (/^(curl|wget|http|https|xh)$/.test(name)) {
+    return find(args.flatMap((a, i) => [...(/@/.test(a) ? [a.slice(a.lastIndexOf("@") + 1).replace(/;.*$/, "")] : []), ...(/^(-T|--upload-file|--post-file|--body-file)$/.test(args[i - 1]) ? [a] : []), ...(/^(-T.|--(upload|post|body)-file=)/.test(a) ? [a.replace(/^-T|^[^=]*=/, "")] : [])]));
+  }
+  if (UPLOADERS.test(name)) return find(operands(args, ["-i", "-e", "-F", "-o", "-P", "-p", "--rsh", "--key-file", "--password-file"]));
+  if (name === "gh" && args[0] === "gist") return find(args.slice(1));
+  if (INTERPRETER.test(name) || name === "deno" || name === "bun") {
+    const inline = args.some((a) => /^-[a-z]*[cep]$|^--(eval|print|command)|^-command$/i.test(a)) ? args.filter((a) => /\W/.test(a) && !a.startsWith("--")) : [];
+    for (const text of [...inline, ...texts]) {
+      const hit = secretInText(text, cwd, options);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function check(event, options = {}) {
+  const input = event.tool_input || {};
+  const cwd = event.cwd || process.cwd();
+  let hit = null;
+  if (typeof input.command === "string") {
+    const seen = { pipeline: null, secrets: [] };
+    hit = walk(input.command, { cwd, powershell: event.tool_name === "PowerShell" }, (visited) => {
+      if (seen.pipeline !== visited.pipeline) Object.assign(seen, { pipeline: visited.pipeline, secrets: [] });
+      const found = leaks(visited, options, seen.secrets);
+      if (!found) seen.secrets.push(...visited.args.map((a) => secretIn(a, visited.cwd, options)).filter(Boolean));
+      return found;
+    });
+  } else if (event.tool_name === "Read") hit = secretIn(String(input.file_path || ""), cwd, options);
+  else if (event.tool_name === "Grep" && input.output_mode === "content") {
+    hit = secretIn(String(input.path || ""), cwd, options) || secretIn(String(input.glob || ""), input.path || cwd, options);
+  }
+  if (!hit) return null;
+  if (options.mode === "ask") return { decision: "ask", reason: `This would show the agent the content of ${hit} or send it away. Files like this usually hold passwords or keys.` };
+  return {
+    decision: "deny",
+    reason: [
+      `This would put the content of ${hit} into the conversation or send it away. Files like this usually hold passwords or keys.`,
+      "What works without showing values: load it (set -a; . ./.env; set +a, or node --env-file=.env), check for a name (grep -q '^NAME=' .env), add a line (echo 'NAME=...' >> .env), or read the example file.",
+      "If you need to know more, ask the user. Do not look for another way to read the file.",
+    ].join("\n"),
+  };
+}
+
+if (require.main === module) runGuard({ name: "secret-files", check });
+module.exports = { check, isSecret };

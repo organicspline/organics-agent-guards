@@ -122,3 +122,46 @@ test("the doctor accepts the settings from the README", () => {
 test("the doctor says when repo-freshness is off", () => {
   assert.match(doctor({ "repo-freshness": { enabled: false } }).stdout, /^off +repo-freshness is switched off/m);
 });
+
+const inPlace = { tool_name: "Bash", tool_input: { command: "ls R:/" }, cwd: dir };
+const protect = { "protected-places": { places: ["R:\\"] } };
+test("protected-places: off without places, on with them", () => {
+  assert.equal(run("protected-places", inPlace), "");
+  assert.equal(run("protected-places", inPlace, {}), "");
+  assert.equal(decision(run("protected-places", inPlace, protect)), "deny");
+  assert.equal(run("protected-places", inPlace, { "protected-places": { ...protect["protected-places"], enabled: false } }), "");
+});
+test("protected-places asks when its settings are broken, and stays off when they name something else", () => {
+  const out = run("protected-places", { ...inPlace, tool_input: { command: "ls" } }, `${JSON.stringify(protect).slice(0, -1)},`);
+  assert.equal(decision(out), "ask");
+  assert.match(out, /cannot be read/);
+  assert.equal(run("protected-places", inPlace, '{"plain-dash": {'), "");
+});
+test("protected-places denies broken input only when something is protected", () => {
+  assert.equal(run("protected-places", "not json"), "");
+  assert.equal(decision(run("protected-places", "not json", protect)), "deny");
+});
+test("secret-files and work-copies answer as processes", () => {
+  assert.equal(decision(run("secret-files", { ...inPlace, tool_input: { command: "cat .env" } })), "deny");
+  assert.equal(run("secret-files", "not json"), "");
+  const copy = { ...inPlace, tool_input: { command: "git worktree add ~/x-copy" } };
+  assert.equal(run("work-copies", copy), "");
+  assert.equal(decision(run("work-copies", copy, { "work-copies": { folder: "~/worktrees" } })), "deny");
+});
+test("the doctor tests the new guards and names the limit of protected places", () => {
+  const off = doctor({}).stdout;
+  assert.match(off, /^off +protected-places does nothing/m);
+  assert.doesNotMatch(off, /only real lock/);
+  const r = doctor({ "protected-places": { places: ["R:\\", { path: "//nas/x", mode: "read-only" }] }, "work-copies": { folder: "~/worktrees" } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /protected-places answers a forbidden sample call with "deny"/);
+  assert.match(r.stdout, /protected: \/\/nas\/x \(read-only\)/);
+  assert.match(r.stdout, /only real lock is the access rights/);
+  assert.doesNotMatch(r.stdout, /^warn .*setting/m);
+  const wrong = doctor({ "protected-places": { places: ["projects"], mode: "readonly" }, "work-copies": { folder: "x" }, "secret-files": { files: ".env" } }).stdout;
+  for (const part of ["protected-places.places", "protected-places.mode", "work-copies.folder", "secret-files.files"]) assert.match(wrong, new RegExp(`^warn .*${part}`, "m"));
+});
+test("every guard file has a hook", () => {
+  const hooks = fs.readFileSync(path.join(__dirname, "..", "hooks", "hooks.json"), "utf8");
+  for (const f of fs.readdirSync(path.join(__dirname, "..", "guards")).filter((n) => n.endsWith(".js"))) assert.ok(hooks.includes(`/guards/${f}`), f);
+});
