@@ -29,17 +29,20 @@ function braces(word) {
 
 const VARIABLE = /\$\{(?:env:)?(\w+)(?::?-([^{}]*))?[^{}]*\}|\$(?:env:)?(\w+)|%(\w+)%/i;
 
+const USER = os.userInfo().username;
+const ENVIRONMENT = new Map(Object.entries(process.env).map(([name, value]) => [name.toLowerCase(), value]));
+
 /** All values that a word can have. A variable of a `for` loop has several. */
 function expand(word, scope) {
   const lookup = (name) => {
     if (/^pwd$/i.test(name)) return [scope.cwd];
     if (/^(home|userprofile)$/i.test(name)) return [os.homedir()];
     if (scope.variables[name.toLowerCase()]) return scope.variables[name.toLowerCase()];
-    const key = Object.keys(process.env).find((k) => k.toLowerCase() === name.toLowerCase());
-    return key ? [process.env[key]] : null;
+    const value = ENVIRONMENT.get(name.toLowerCase());
+    return value === undefined ? null : [value];
   };
-  const user = os.userInfo().username;
-  const start = word.replace(/\$\(pwd\)/g, () => scope.cwd).replace(/^~(\w[\w.-]*)?(?=$|[\\/])/, (all, name) => (!name || name === user ? os.homedir() : all));
+  if (!/[$%~{]/.test(word)) return [word];
+  const start = word.replace(/\$\(pwd\)/g, () => scope.cwd).replace(/^~(\w[\w.-]*)?(?=$|[\\/])/, (all, name) => (!name || name === USER ? os.homedir() : all));
   let done = [];
   let open = braces(start).map((w) => ["", w]);
   for (let round = 0; open.length && round < 20; round++) {

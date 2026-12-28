@@ -101,14 +101,21 @@ const isQuiet = (name, args) =>
 const PREFIX = /^(xargs|parallel|stdbuf|busybox|builtin|setsid|caffeinate|ionice|unbuffer)$/;
 const UPLOADERS = /^(scp|rsync|sftp|aws|gsutil|gcloud|rclone|az|nc|ncat|netcat|croc|wormhole|transfer)$/;
 
-/** Secret file in the text of a program, such as open(".env"). process.env is no file. */
-function secretInText(text, cwd, options) {
-  for (const [, quoted, bare] of text.matchAll(/["'`]([^"'`\n]{1,300})["'`]|([^\s"'`(),;=<>|&]+)/g)) {
-    const word = quoted ?? bare;
-    if (quoted !== undefined ? secretIn(word, cwd, options) : /[\\/]|^\.env/.test(word) && secretIn(word, cwd, options)) return word;
+/** Secret file as a quoted text of a program, such as open(".env"). Loading it with dotenv shows nothing. */
+function secretInText(name, text, cwd, options) {
+  const quotes = /^(node|deno|bun)$/.test(name) ? /(["'`])([^"'`\n]{1,300})\1/g : /(["'])([^"'\n]{1,300})\1/g;
+  for (const line of text.split("\n")) {
+    if (/dotenv|loadEnvFile/i.test(line)) continue;
+    for (const [, , word] of line.matchAll(quotes)) {
+      // Prose, slices such as [2:-1] and patterns such as process\.env are no file names.
+      if (/^[^\s[\]()|<>*?]+$/.test(word) && !/^(?![A-Za-z]:).*\w\\{1,2}\./.test(word) && secretIn(word, cwd, options)) return word;
+    }
   }
   return null;
 }
+
+/** grep -o '^[A-Z_]*=' shows the names in an .env file, not the values. */
+const onlyNames = (name, args) => GREPS.test(name) && args.some((a) => /^-[a-zA-Z]*o[a-zA-Z]*$/.test(a)) && operands(args, valuesOf(name).filter((o) => o !== "-e"))[0]?.match(/^\^\[[A-Za-z0-9_-]+\][*+]=$/);
 
 function filesOf(name, args) {
   if (!SEARCHERS.test(name)) return args.filter((a) => !a.startsWith("-") || a.includes("=")).flatMap((a) => (/^-|^if=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : [a]));
@@ -139,7 +146,7 @@ function leaks(visited, options, pipelineSecrets) {
   const read = find(inputs.filter((w) => !command.texts.includes(w)));
   if (read && (!name || PRINTERS.test(name) || SEARCHERS.test(name) || UPLOADERS.test(name) || /^(read|while|mapfile|readarray|done|curl)$/.test(name)) && !isQuiet(name, args)) return read;
 
-  if (isQuiet(name, args)) return null;
+  if (isQuiet(name, args) || onlyNames(name, args)) return null;
   if (/^(sed|perl)$/.test(name) && args.some((a) => /^-[a-z]*i|^--in-place/.test(a))) return null;
   if (PRINTERS.test(name) || (SEARCHERS.test(name) && name !== "perl")) return find(filesOf(name, args));
   if (name === "find") {
@@ -173,10 +180,10 @@ function leaks(visited, options, pipelineSecrets) {
   if (INTERPRETER.test(name) || name === "deno" || name === "bun") {
     const inline = args.some((a) => /^-[a-z]*[cep]$|^--(eval|print|command)|^-command$/i.test(a)) ? args.filter((a) => /\W/.test(a) && !a.startsWith("--")) : [];
     for (const text of [...inline, ...texts]) {
-      const hit = secretInText(text, cwd, options);
+      const hit = secretInText(name, text, cwd, options);
       if (hit) return hit;
     }
-    if (inline.length) return find(args.filter((a) => !a.startsWith("-")));
+    if (inline.length) return find(args.filter((a) => /^[^-\s()[\]{};'"][^\s()[\]{};'"]*$/.test(a)));
   }
   return null;
 }
@@ -203,7 +210,7 @@ function check(event, options = {}) {
     decision: "deny",
     reason: [
       `This would put the content of ${hit} into the conversation or send it away. Files like this usually hold passwords or keys.`,
-      "What works without showing values: load it (set -a; . ./.env; set +a, or node --env-file=.env), check for a name (grep -q '^NAME=' .env), add a line (echo 'NAME=...' >> .env), or read the example file.",
+      "What works without showing values: load it (set -a; . ./.env; set +a, or node --env-file=.env), list the names (grep -o '^[A-Z_]*=' .env), check for one (grep -q '^NAME=' .env), add a line (echo 'NAME=...' >> .env), or read the example file.",
       "If you need to know more, ask the user. Do not look for another way to read the file.",
     ].join("\n"),
   };

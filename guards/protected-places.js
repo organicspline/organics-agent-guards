@@ -69,6 +69,9 @@ const nameOf = (command) => baseName(unwrap(command.words).words[0] || "");
 /** Heredocs are only a danger when something runs or reads them as more than text. */
 const textsMatter = ({ pipeline, name }) => pipeline.some((c) => INTERPRETER.test(nameOf(c)) || /^(xargs|parallel|ssh|cmd|eval)$/.test(nameOf(c))) || (!/^(cat|tee|git|gh|grep|)$/.test(name) && !FILTERS.test(name) && !READERS.has(name));
 
+/** Quoted relative paths in a program, such as open("../share/a.txt"). */
+const relativePaths = (text) => [...text.matchAll(/(["'])([\w.~ -]*[\\/][\w.~ \\/-]*)\1/g)].slice(0, 200).map((m) => m[2]);
+
 /** What a command does with the place: null, or a short text. */
 function touches(place, visited, readOnly) {
   const { name, cwd, redirects, inputs, texts, command, powershell } = visited;
@@ -82,7 +85,7 @@ function touches(place, visited, readOnly) {
   const talks = visited.args.length > 0 && !args.length;
 
   const where = args.map(at);
-  const programText = (command.texts.length || texts.length) && textsMatter(visited) && texts.some((t) => mentions(t, place) || t.split(/\s+/).slice(0, 200).some((w) => /[\\/]/.test(w) && at(w) === "inside"));
+  const programText = (command.texts.length || texts.length) && textsMatter(visited) && texts.some((t) => mentions(t, place) || relativePaths(t).some((w) => at(w) === "inside"));
   const inPlace = where.includes("inside");
   // <(find ...) and <<< "path" hand over names. A plain `<` only reads.
   const named = inputs.some((w) => (/^[$<]?\(/.test(w) || command.texts.includes(w)) && mentions(w, place));

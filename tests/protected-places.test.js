@@ -82,6 +82,7 @@ const BLOCKED = [
   `node -e "require('fs').rmSync('${S}/a')"`,
   "python3 - <<'EOF'\nimport os\nos.listdir('R:\\\\clients')\nEOF",
   "python3 <<< \"open('R:/a')\"",
+  "python3 - <<'EOF'\nopen('../Team Share/jobs/a/plan.txt')\nEOF",
   "cat <<'EOF' | bash\nls 'R:/'\nEOF",
   `rm -rf "${D}"`,
   "rm -rf ..",
@@ -131,6 +132,8 @@ const ALLOWED = [
   "rm -rf ../other",
   "tool --color:/x",
   "awk -F: '{print $1}' a.txt",
+  "python3 - <<'EOF'\n/** a comment */ x = '/*' ; y = '**/z'\ns.replace(/\\/g, '/')\nEOF",
+  "node -e 'x.replace(/.*/g, \"/\"); /** y */'",
   "echo a 2>&1 >/dev/null",
 ];
 for (const command of ALLOWED) test(`block lets through: ${show(command)}`, () => assert.equal(run(command), null));

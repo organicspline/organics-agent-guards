@@ -123,8 +123,16 @@ const mentions = (text, place) => {
   return place.regexes.some((r) => r.test(t));
 };
 
+/** One process judges one call, so a path is looked up once. */
+const known = new Map();
+
 /** The real location of a path, also when its last parts do not exist yet. */
 function realPath(p) {
+  if (!known.has(p)) known.set(p, findRealPath(p));
+  return known.get(p);
+}
+
+function findRealPath(p) {
   let head = p;
   let tail = "";
   for (let i = 0; i < 64; i++) {
