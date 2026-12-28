@@ -82,3 +82,43 @@ test("repo-freshness: behind, diverged, up to date, ignored, unreachable", () =>
   assert.equal(run("repo-freshness", { cwd: b }), "");
   assert.equal(run("repo-freshness", { cwd: os.tmpdir() }), "");
 });
+
+test("the marker works at the place that the message names", () => {
+  const line = "cd /tmp && git clone https://example.com/x/y";
+  const reason = JSON.parse(run("untrusted-code", { ...clone, tool_input: { command: line } })).hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /directly in front of the stopped command/);
+  assert.equal(run("untrusted-code", { ...clone, tool_input: { command: line.replace("git clone", "env AGENT_GUARDS_REVIEWED=1 git clone") } }), "");
+});
+test("ask mode names the scanner too", () => {
+  const out = run("untrusted-code", clone, { "untrusted-code": { mode: "ask", scanCommand: "my-scanner <path>" } });
+  assert.equal(decision(out), "ask");
+  assert.match(out, /my-scanner <path>/);
+});
+
+function doctor(config) {
+  fs.writeFileSync(settings, JSON.stringify(config));
+  return spawnSync(process.execPath, [path.join(__dirname, "..", "scripts", "doctor.js"), "--settings", settings], { encoding: "utf8" });
+}
+test("the doctor names every setting that has no effect", () => {
+  const r = doctor({
+    typo: {},
+    "untrusted-code": { mode: "aks", enabled: "false", scanComand: "x" },
+    "plain-dash": { allowPaths: "docs" },
+    "desktop-control": { apps: "Notepad", projects: { "C:\\work": "Paint" } },
+    "repo-freshness": [],
+  });
+  assert.equal(r.status, 0);
+  for (const part of ['"typo"', "untrusted-code.mode", "untrusted-code.enabled", "untrusted-code.scanComand", "plain-dash.allowPaths", "desktop-control.apps", "desktop-control.projects", "repo-freshness"]) {
+    assert.ok(r.stdout.split("\n").some((l) => l.startsWith("warn") && l.includes(part)), part + "\n" + r.stdout);
+  }
+});
+test("the doctor accepts the settings from the README", () => {
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  const example = readme.split("### Settings")[1].match(/```json\n([\s\S]*?)```/)[1];
+  const r = doctor(JSON.parse(example));
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stdout, /^warn .*setting/m);
+});
+test("the doctor says when repo-freshness is off", () => {
+  assert.match(doctor({ "repo-freshness": { enabled: false } }).stdout, /^off +repo-freshness is switched off/m);
+});

@@ -32,11 +32,18 @@ You need Claude Code and Node.js 18 or newer on your `PATH`. In a Claude Code se
 /plugin install agent-guards@organics
 ```
 
+`organics` is the name of the plugin list in this repository. In your shell, or for an agent that installs it for you, the same is:
+
+```text
+claude plugin marketplace add organicspline/organics-agent-guards
+claude plugin install agent-guards@organics
+```
+
 Restart Claude Code, then run `/agent-guards:setup`. The skill looks at your machine, suggests settings and writes them only after you agreed. You can also write the settings file yourself, see below.
 
 **Update:** `/plugin marketplace update organics`, then `claude plugin update agent-guards@organics` in your shell
 
-**Remove:** `/plugin uninstall agent-guards@organics` and `/plugin marketplace remove organics`. Two things may stay behind that you can delete: your settings `~/.claude/agent-guards.json` and an unused copy in `~/.claude/plugins/cache/organics`.
+**Remove:** `/plugin uninstall agent-guards@organics` and `/plugin marketplace remove organics`. Some files may stay behind that you can delete: your settings `~/.claude/agent-guards.json`, their backup `agent-guards.json.bak` and an unused copy in `~/.claude/plugins/cache/organics`.
 
 <details>
 <summary>Install by hand, or only one guard</summary>
@@ -86,7 +93,8 @@ With the default settings the answer contains `"permissionDecision":"deny"` and 
 Review it before it lands on this machine.
 1. Read the source without running it: install scripts, hooks, .mcp.json, ...
 2. Tell the user what you found. If anything looks risky, stop and let the user decide.
-3. After the review, repeat the command as: env AGENT_GUARDS_REVIEWED=1 <command>
+3. After the review, repeat it with the marker directly in front of the stopped command,
+   also inside a longer line: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
 **Stops:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, installs by name with pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem and go, package runners such as `npx`, `uvx` and `pnpm dlx`, `claude plugin install`, `claude mcp add`, and downloads that go straight into an interpreter. It also looks into `bash -c "..."`, `$(...)`, subshells and heredocs that feed a shell.
@@ -95,7 +103,7 @@ Review it before it lands on this machine.
 
 ### desktop-control
 
-Windows-MCP can run commands next to the agent's own shell, for example through its PowerShell tool, the Start menu or Win+R. This guard works with allowlists: no PowerShell, Process, Registry, FileSystem or Clipboard tool, only programs you listed, only harmless shortcuts, screenshots only inside the project. It also notices the same server registered under another name. Without Windows-MCP it does nothing.
+Windows-MCP can run commands next to the agent's own shell, for example through its PowerShell tool, the Start menu or Win+R. This guard works with allowlists: no PowerShell, Process, Registry, FileSystem or Clipboard tool, only programs you listed, only harmless shortcuts, screenshots only inside the project. It also notices the same server registered under another name. Without Windows-MCP it only stops tools of other MCP servers that look the same, for example one named `PowerShell`. List such a server under `ignoreServers`.
 
 Windows-MCP can switch off whole tools itself with `--exclude-tools`. Use both.
 
@@ -110,7 +118,7 @@ It runs `git fetch` and never pulls, merges or changes files. The fetch may dela
 
 ### plain-dash
 
-Checks only the text being written, so old dashes in a file do not block an edit. Skips generated folders, lock files and unknown file types.
+Checks only the text being written, so old dashes in a file do not block an edit. It stops the em dash, the en dash, the horizontal bar (U+2015) and the minus sign (U+2212). It skips generated folders, lock files and file types that are not in the list `TEXT_FILES` in [`guards/plain-dash.js`](guards/plain-dash.js).
 
 ### Settings
 
@@ -133,15 +141,15 @@ Checks only the text being written, so old dashes in a file do not block an edit
 |---|---|
 | `enabled` | `false` switches a guard off, works for all four |
 | `mode` | `"review"` (default): the agent reviews, then repeats the command with a marker. `"ask"`: Claude Code asks you. Without a prompt, as in `claude -p`, the call is denied |
-| `scanCommand` | your scanner, mentioned to the agent as part of the review. The guard does not run it |
-| `apps`, `projects` | programs the agent may open, everywhere or per project folder |
+| `scanCommand` | your scanner, named in the message, to the agent in `review` mode and to you in `ask` mode. The guard does not run it |
+| `apps`, `projects` | programs the agent may open or switch to, everywhere or per project folder. Write the name as Windows-MCP gets it, for example `Notepad`, not `notepad.exe`. Upper and lower case do not matter |
 | `ignoreServers` | MCP servers that are wrongly taken for Windows-MCP |
 | `ignoreRepos` | repositories without the freshness check |
 | `allowPaths` | parts of paths where typographic dashes are fine |
 
 Settings inside a project folder are ignored on purpose. Otherwise a cloned repository could switch the guards off.
 
-**Check your installation:** `node scripts/doctor.js` in a copy of this repository, or ask `/agent-guards:setup`.
+**Check your settings:** ask `/agent-guards:setup`, or run `node scripts/doctor.js` in a copy of this repository. It names settings that have no effect, for example after a typo, and tests the guards in that copy. What Claude Code really loaded is shown by `/hooks` in a session.
 
 ## Limits
 

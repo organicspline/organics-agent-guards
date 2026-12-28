@@ -2,6 +2,8 @@
 
 Four Claude Code hooks in plain Node, without dependencies. `guards/` holds one file per guard, `guards/lib/` the shared input, settings and shell reader.
 
+If a user asks you to install or configure the guards: README section "Install", then follow `skills/setup/SKILL.md`. The rest of this file is for changes to the code.
+
 - Run `node --test` before every commit. Watch a new test fail once before you count it.
 - A guard exports `check(event, options)` and returns `null` or `{ decision, reason }`. Reasons are read by an agent: say what is wrong and what to do instead.
 - `desktop-control` fails closed, the others fail open. Keep it that way: a broken guard on every shell command would lock the user out.

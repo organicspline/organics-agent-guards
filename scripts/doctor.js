@@ -28,8 +28,37 @@ const { config, error } = loadConfig();
 if (error) report("FAIL", `settings ${configPath()} are ignored: ${error}`);
 else report("ok", `settings ${configPath()} ${fs.existsSync(configPath()) ? "loaded" : "not present, defaults apply"}`);
 
-const known = [...Object.keys(SAMPLES), "repo-freshness"];
-for (const key of Object.keys(config)) if (!known.includes(key)) report("warn", `unknown settings key "${key}" (known: ${known.join(", ")})`);
+// The guards ignore what they do not understand, so a typo would go unnoticed.
+const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const isList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+const LIST = [isList, 'a list such as ["..."]'];
+const ENABLED = { enabled: [(v) => typeof v === "boolean", "true or false, without quotes"] };
+const SETTINGS = {
+  "untrusted-code": {
+    ...ENABLED,
+    mode: [(v) => v === "review" || v === "ask", '"review" or "ask"'],
+    scanCommand: [(v) => typeof v === "string", "a text"],
+  },
+  "desktop-control": {
+    ...ENABLED,
+    apps: LIST,
+    projects: [(v) => isObject(v) && Object.values(v).every(isList), 'folders with lists, such as { "C:\\\\work": ["Paint"] }'],
+    ignoreServers: LIST,
+  },
+  "repo-freshness": { ...ENABLED, ignoreRepos: LIST },
+  "plain-dash": { ...ENABLED, allowPaths: LIST },
+};
+for (const [name, values] of Object.entries(config)) {
+  const allowed = Object.hasOwn(SETTINGS, name) ? SETTINGS[name] : null;
+  if (!allowed) report("warn", `unknown setting "${name}" has no effect (known: ${Object.keys(SETTINGS).join(", ")})`);
+  else if (!isObject(values)) report("warn", `setting ${name} has no effect, expected { ... }`);
+  else {
+    for (const [key, value] of Object.entries(values)) {
+      if (!Object.hasOwn(allowed, key)) report("warn", `unknown setting ${name}.${key} has no effect (known: ${Object.keys(allowed).join(", ")})`);
+      else if (!allowed[key][0](value)) report("warn", `setting ${name}.${key} is not understood, expected ${allowed[key][1]}`);
+    }
+  }
+}
 
 for (const [name, sample] of Object.entries(SAMPLES)) {
   if (section(config, name).enabled === false) {
@@ -43,6 +72,7 @@ for (const [name, sample] of Object.entries(SAMPLES)) {
   } catch {}
   report(decision === "deny" || decision === "ask" ? "ok" : "FAIL", `${name} answers a forbidden sample call with "${decision || "nothing"}"`);
 }
-report(section(config, "repo-freshness").enabled === false ? "off" : "ok", "repo-freshness runs at session start (not tested here)");
-console.log("\nThis checks the guard scripts. To see whether Claude Code loaded them, run /hooks in a session.");
+if (section(config, "repo-freshness").enabled === false) report("off", "repo-freshness is switched off in the settings");
+else report("ok", "repo-freshness runs at session start (not tested here)");
+console.log(`\nThis checks your settings and the guards in ${path.join(__dirname, "..", "guards")}.\nTo see whether Claude Code loaded them, run /hooks in a session.`);
 process.exit(failed ? 1 : 0);

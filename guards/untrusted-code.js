@@ -316,10 +316,10 @@ function check(event, options = {}) {
   });
   if (!what) return null;
 
-  if (options.mode === "ask") {
-    return { decision: "ask", reason: `This brings in code from outside the project (${what}). Allow it only if you trust the source.` };
-  }
   const scan = typeof options.scanCommand === "string" && options.scanCommand ? ` Scan it with: ${options.scanCommand}` : "";
+  if (options.mode === "ask") {
+    return { decision: "ask", reason: `This brings in code from outside the project (${what}). Allow it only if you trust the source.${scan}` };
+  }
   const repeat = powershell ? `$env:${MARKER}=1; <command>` : `env ${MARKER}=1 <command>`;
   return {
     decision: "deny",
@@ -327,7 +327,7 @@ function check(event, options = {}) {
       `This brings in code from outside the project (${what}). Review it before it lands on this machine.`,
       `1. Read the source without running it: install scripts, hooks, .mcp.json, .claude/settings*.json, network calls.${scan}`,
       "2. Tell the user what you found. If anything looks risky, stop and let the user decide.",
-      `3. After the review, repeat the command as: ${repeat}`,
+      `3. After the review, repeat it with the marker directly in front of the stopped command, also inside a longer line: ${repeat}`,
     ].join("\n"),
   };
 }

@@ -1,4 +1,4 @@
-<!-- README.md 4ebd62833e7a -->
+<!-- README.md 4a22ed33c885 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -34,11 +34,18 @@ Necesitas Claude Code y Node.js 18 o posterior en tu `PATH`. En una sesión de C
 /plugin install agent-guards@organics
 ```
 
+`organics` es el nombre de la lista de plugins de este repositorio. En tu shell, o para un agente que lo instale por ti, se hace así:
+
+```text
+claude plugin marketplace add organicspline/organics-agent-guards
+claude plugin install agent-guards@organics
+```
+
 Reinicia Claude Code y luego ejecuta `/agent-guards:setup`. La skill examina tu equipo, propone ajustes y solo los escribe después de que hayas aceptado. También puedes escribir tú el archivo de configuración, mira más abajo.
 
 **Actualizar:** `/plugin marketplace update organics`, luego `claude plugin update agent-guards@organics` en tu shell
 
-**Quitar:** `/plugin uninstall agent-guards@organics` y `/plugin marketplace remove organics`. Pueden quedar dos cosas que puedes borrar: tus ajustes `~/.claude/agent-guards.json` y una copia sin usar en `~/.claude/plugins/cache/organics`.
+**Quitar:** `/plugin uninstall agent-guards@organics` y `/plugin marketplace remove organics`. Pueden quedar algunos archivos que puedes borrar: tus ajustes `~/.claude/agent-guards.json`, su copia de seguridad `agent-guards.json.bak` y una copia sin usar en `~/.claude/plugins/cache/organics`.
 
 <details>
 <summary>Instalar a mano, o solo un guard</summary>
@@ -88,7 +95,8 @@ Con los ajustes por defecto, la respuesta contiene `"permissionDecision":"deny"`
 Review it before it lands on this machine.
 1. Read the source without running it: install scripts, hooks, .mcp.json, ...
 2. Tell the user what you found. If anything looks risky, stop and let the user decide.
-3. After the review, repeat the command as: env AGENT_GUARDS_REVIEWED=1 <command>
+3. After the review, repeat it with the marker directly in front of the stopped command,
+   also inside a longer line: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
 **Detiene:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, instalaciones por nombre con pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem y go, ejecutores de paquetes como `npx`, `uvx` y `pnpm dlx`, `claude plugin install`, `claude mcp add` y descargas que van directamente a un intérprete. También mira dentro de `bash -c "..."`, `$(...)`, subshells y heredocs que alimentan una shell.
@@ -97,7 +105,7 @@ Review it before it lands on this machine.
 
 ### desktop-control
 
-Windows-MCP puede ejecutar comandos al margen de la propia shell del agente, por ejemplo con su herramienta PowerShell, el menú Inicio o Win+R. Este guard funciona con listas de permitidos: ninguna de las herramientas PowerShell, Process, Registry, FileSystem o Clipboard, solo programas que hayas incluido en la lista, solo atajos de teclado inofensivos, capturas de pantalla solo dentro del proyecto. También detecta el mismo servidor registrado con otro nombre. Sin Windows-MCP no hace nada.
+Windows-MCP puede ejecutar comandos al margen de la propia shell del agente, por ejemplo con su herramienta PowerShell, el menú Inicio o Win+R. Este guard funciona con listas de permitidos: ninguna de las herramientas PowerShell, Process, Registry, FileSystem o Clipboard, solo programas que hayas incluido en la lista, solo atajos de teclado inofensivos, capturas de pantalla solo dentro del proyecto. También detecta el mismo servidor registrado con otro nombre. Sin Windows-MCP solo detiene herramientas de otros servidores MCP que parecen iguales, por ejemplo una llamada `PowerShell`. Añade ese servidor a `ignoreServers`.
 
 Windows-MCP puede desactivar por sí mismo herramientas enteras con `--exclude-tools`. Usa las dos cosas.
 
@@ -112,7 +120,7 @@ Ejecuta `git fetch` y nunca hace pull ni merge ni cambia archivos. El fetch pued
 
 ### plain-dash
 
-Solo comprueba el texto que se está escribiendo, así que los guiones antiguos de un archivo no bloquean una edición. Omite carpetas generadas, archivos de bloqueo de dependencias (lock files) y tipos de archivo desconocidos.
+Solo comprueba el texto que se está escribiendo, así que los guiones antiguos de un archivo no bloquean una edición. Detiene la raya, la semirraya, la barra horizontal (U+2015) y el signo menos (U+2212). Omite carpetas generadas, archivos de bloqueo de dependencias (lock files) y los tipos de archivo que no están en la lista `TEXT_FILES` de [`guards/plain-dash.js`](guards/plain-dash.js).
 
 ### Ajustes
 
@@ -135,15 +143,15 @@ Solo comprueba el texto que se está escribiendo, así que los guiones antiguos 
 |---|---|
 | `enabled` | `false` desactiva un guard, funciona con los cuatro |
 | `mode` | `"review"` (por defecto): el agente revisa y luego repite el comando con una marca. `"ask"`: Claude Code te pregunta. Si no hay pregunta, como en `claude -p`, la llamada se rechaza |
-| `scanCommand` | tu escáner, que se le menciona al agente como parte de la revisión. El guard no lo ejecuta |
-| `apps`, `projects` | programas que el agente puede abrir, en todas partes o por carpeta de proyecto |
+| `scanCommand` | tu escáner, que aparece en el mensaje: para el agente en modo `review`, para ti en modo `ask`. El guard no lo ejecuta |
+| `apps`, `projects` | programas que el agente puede abrir o a los que puede cambiar, en todas partes o por carpeta de proyecto. Escribe el nombre tal como lo recibe Windows-MCP, por ejemplo `Notepad`, no `notepad.exe`. No distingue mayúsculas de minúsculas |
 | `ignoreServers` | servidores MCP que se confunden por error con Windows-MCP |
 | `ignoreRepos` | repositorios sin la comprobación de actualidad |
 | `allowPaths` | partes de rutas donde se aceptan los guiones tipográficos |
 
 Los ajustes dentro de una carpeta de proyecto se ignoran a propósito. De lo contrario, un repositorio clonado podría desactivar los guards.
 
-**Comprueba tu instalación:** `node scripts/doctor.js` en una copia de este repositorio, o pregunta a `/agent-guards:setup`.
+**Comprueba tus ajustes:** pregunta a `/agent-guards:setup`, o ejecuta `node scripts/doctor.js` en una copia de este repositorio. Nombra los ajustes que no tienen efecto, por ejemplo por una errata, y prueba los guards de esa copia. Lo que Claude Code ha cargado de verdad lo muestra `/hooks` en una sesión.
 
 ## Límites
 
