@@ -10,7 +10,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { runGuard } = require("./lib/io");
-const { startClock } = require("./lib/clock");
+const { startClock, checkClock } = require("./lib/clock");
 const { parse } = require("./lib/shell");
 const { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, cmdText, START, startText, powershellAssignment, powershellWords } = require("./lib/command");
 
@@ -150,6 +150,10 @@ function classify(words, cwd) {
 /** $(curl ...), <(curl ...), (irm ...) as an argument */
 const FETCHED = /^[$<]?\(\s*(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i;
 
+/** The same inside a longer text for PowerShell: iex "& { $(irm ...) }", iex ((New-Object Net.WebClient).DownloadString(...)) */
+const FETCH_CALL = /\.download(?:string|data)\(/i;
+const FETCHES = /(?:^|[\s($;{|&])(?:irm|iwr|invoke-webrequest|invoke-restmethod)\b|\.download(?:string|data)\(/i;
+
 /** Resolves ~ and variables set earlier in the same command, so that `cd` can be followed. */
 const expand = (word, variables) =>
   word.replace(/^~(?=$|[\\/])/, os.homedir()).replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables[a || b] ?? all);
@@ -178,6 +182,7 @@ function foreignInPipelines(pipelines, outer) {
     const reviewed = scope.reviewed || pipeline.some((c) => unwrap(c.words).assignments.includes(`${MARKER}=1`));
     let input = scope.input;
     for (const command of pipeline) {
+      checkClock();
       for (const inner of command.substitutions) {
         const hit = foreignInPipelines(inner, { ...scope, input: NO_INPUT });
         if (hit) return hit;
@@ -192,7 +197,7 @@ function foreignInPipelines(pipelines, outer) {
 
       const writers = withSubshell(command);
       input = {
-        downloads: input.downloads || writers.some((c) => DOWNLOADER.test(baseName(unwrap(c.words).words[0] || ""))),
+        downloads: input.downloads || writers.some((c) => DOWNLOADER.test(baseName(unwrap(c.words).words[0] || "")) || c.words.some((w) => FETCH_CALL.test(w))),
         texts: [...input.texts, ...writers.flatMap((c) => c.texts)],
       };
     }
@@ -212,6 +217,9 @@ function foreignInCommand(command, scope, input, index) {
   const program = INTERPRETER.test(name) || /^(eval|source|\.)$/.test(name) ? programOf(name, args) : null;
   if (program?.stdin && input.downloads) return "a downloaded script piped into an interpreter";
   if (program && [...args, ...(program.stdin ? command.inputs : [])].some((a) => FETCHED.test(a))) return "a downloaded script run by an interpreter";
+
+  if (/^(iex|invoke-expression)$/.test(name) && args.some((a) => FETCHES.test(a))) return "a downloaded script run by an interpreter";
+  if (words.some((w) => /scriptblock\]::create\(/i.test(w) && FETCHES.test(w))) return "a downloaded script run by an interpreter";
 
   const hit = classify(words, scope.cwd);
   if (hit || scope.depth >= MAX_DEPTH) return hit;

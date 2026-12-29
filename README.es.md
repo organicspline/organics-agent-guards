@@ -1,4 +1,4 @@
-<!-- README.md d33cefb3d894 -->
+<!-- README.md 270df1852ee0 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -207,7 +207,7 @@ Los ajustes dentro de una carpeta de proyecto se ignoran a propósito. De lo con
 Lee la llamada del agente. No puede ver lo que ocurre después de que un programa se inicie. Por eso estas vías siguen llegando a un lugar protegido:
 
 - **Programas que abren archivos por su cuenta:** un archivo de Blender, After Effects u Office con enlaces al servidor, un script que lleva la ruta dentro, una herramienta de compilación con un archivo de configuración, un servidor MCP que no recibe ninguna ruta en la llamada.
-- **Rutas compuestas:** textos unidos o codificados dentro de un script, `Join-Path` con una variable, una ruta leída de un archivo.
+- **Rutas compuestas:** textos unidos o codificados dentro de un script, una ruta leída de un archivo.
 - **Otros caminos a los mismos datos:** otra letra de unidad, punto de montaje, nombre de equipo o dirección IP que no indicaste (un nombre corto como `nas` si indicaste `nas.example.lan`), nombres cortos 8.3, `ssh`, `ftp://` o `rsync://` al servidor, un comodín que pasa por un enlace, índices de búsqueda como Spotlight.
 - **Solo nombres:** `echo R:/carpeta/*` todavía puede listar nombres de archivos.
 - **Lo que se configuró antes:** alias de la shell, funciones de tu perfil, un programa que ya está en marcha.
@@ -216,9 +216,9 @@ Lo que protege de verdad: los permisos de acceso en el servidor, una cuenta prop
 
 ### Los demás guards
 
-- **secret-files:** una búsqueda recursiva como `grep -r` en una carpeta que también contiene un archivo así, copiar primero el archivo y leer la copia, archivos comprimidos, `printenv`, editores, comandos dentro de `su -c` o de un contenedor, variables que ya estaban cargadas, programas que muestran sus ajustes y herramientas MCP. No se detiene la edición de `.env` con un comando de shell. Solo conoce los nombres habituales, añade los tuyos en `files`.
+- **secret-files:** una búsqueda recursiva como `grep -r` en una carpeta que también contiene un archivo así, copiar primero el archivo y leer la copia, archivos comprimidos, `printenv`, editores, comandos dentro de `su -c` o de un contenedor, variables que ya estaban cargadas, programas que muestran sus ajustes, `copy .env con` y `for /f` en cmd y herramientas MCP. No se detiene la edición de `.env` con un comando de shell. Solo conoce los nombres habituales, añade los tuyos en `files`.
 - **work-copies:** copias y clones normales, destinos que son solo una variable, y copias de trabajo que Claude Code crea por sí mismo.
-- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, gestores de paquetes del sistema (brew, apt, winget), `Install-Module` en PowerShell, imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
+- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos y descargas en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, gestores de paquetes del sistema (brew, apt, winget), `Install-Module` en PowerShell, imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
 - **desktop-control:** hacer clic y escribir en una terminal que ya está abierta. Cierra las terminales y quédate ante la pantalla. Otros servidores de control del escritorio no están cubiertos.
 - **plain-dash:** el texto escrito mediante comandos de shell y las respuestas del agente en el chat.
 - **repo-freshness:** los cambios que llegan al remoto durante una sesión.
@@ -228,7 +228,7 @@ Lo que protege de verdad: los permisos de acceso en el servidor, una cuenta prop
 
 ### Probado con
 
-Las pruebas automáticas se ejecutan con `node --test`. Usado en macOS y Windows en una versión privada anterior. Las pruebas automáticas de esta versión pasan en macOS, Windows y Linux. En macOS también se probaron en sesiones reales de Claude Code la instalación, la desinstalación, los cuatro primeros guards y la pregunta de `"mode": "ask"`. El guard de escritorio se probó allí con un servidor de sustitución, no con el Windows-MCP real. `protected-places` y `secret-files` se probaron en sesiones reales en macOS con carpetas locales, no con una unidad de red real ni en Windows. Los guards nuevos también evaluaron unos 39.500 comandos de sesiones anteriores para encontrar falsas alarmas. Codex y otros agentes no son compatibles.
+Las pruebas automáticas se ejecutan con `node --test`. Usado en macOS y Windows en una versión privada anterior. Las pruebas automáticas de esta versión pasan en macOS, Windows y Linux. En macOS también se probaron en sesiones reales de Claude Code la instalación, la desinstalación, los cuatro primeros guards y la pregunta de `"mode": "ask"`. El guard de escritorio se probó allí con un servidor de sustitución, no con el Windows-MCP real. `protected-places` y `secret-files` se probaron en sesiones reales en macOS con carpetas locales. En Windows 11 con PowerShell 5.1, `protected-places`, `secret-files` y `untrusted-code` se probaron en sesiones reales con una unidad de red conectada que llevaba al mismo equipo, no a un servidor propio. No se probaron PowerShell 7 ni `"mode": "ask"` en Windows. Los guards también evaluaron unos 80.000 comandos de sesiones anteriores para encontrar falsas alarmas, pero solo unos 250 eran de PowerShell. Codex y otros agentes no son compatibles.
 
 **Si escaneas este repositorio:** los escáneres basados en patrones lo señalan como peligroso, porque las pruebas y este README contienen los comandos que los guards detienen.
 

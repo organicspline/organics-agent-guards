@@ -7,7 +7,7 @@ const os = require("os");
 const { parse } = require("./shell");
 const { tooLong } = require("./io");
 const { MAX_MS, startClock, checkClock } = require("./clock");
-const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell, withoutCommon, cmdText, START, startText, items, powershellAssignment, powershellWords } = require("./command");
+const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell, plainPaths, withoutCommon, cmdText, START, startText, items, powershellAssignment, powershellWords } = require("./command");
 
 const MAX_DEPTH = 5;
 const MAX_WORDS = 200;
@@ -46,7 +46,7 @@ function expand(word, scope) {
     return value === undefined ? null : [value];
   };
   // $script:name, $($name)
-  if (scope.powershell) word = word.replace(/\$\(\s*\$(?:\{([^{}]+)\}|((?:\w+:)?\w+))\s*\)/g, "$${$1$2}").replace(/\$(\{?)(?:script|global|local|private|using|variable):/gi, "$$$1");
+  if (scope.powershell) word = plainPaths(word).replace(/\$\(\s*\$(?:\{([^{}]+)\}|((?:\w+:)?\w+))\s*\)/g, "$${$1$2}").replace(/\$(\{?)(?:script|global|local|private|using|variable):/gi, "$$$1");
   if (!/[$%~{(]/.test(word)) return [word];
   const above = () => scope.cwd.replace(/[\\/][^\\/]*[\\/]?$/, "") || "/";
   const start = word
@@ -88,7 +88,7 @@ function walk(source, { cwd, powershell = false }, visit) {
     if (Date.now() > end) throw tooLong();
     return visit(visited);
   };
-  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: cwd, stack: [], others: [], depth: 0, texts: [] }, inTime);
+  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: [cwd], stack: [], others: [], depth: 0, texts: [] }, inTime);
 }
 
 const copy = (scope, changes) => ({ ...scope, variables: Object.assign(Object.create(null), scope.variables), ...changes });
@@ -107,7 +107,7 @@ function pipelinesIn(list, scope, visit, before) {
         first(command.substitutions, (inner) => inside(inner, [])) ||
         inside(command.subshell, received) ||
         single(command, { pipeline, index, received }, scope, visit) ||
-        blocksOf(command, received, scope, visit);
+        (command.blocks.length ? blocksOf(command, received, index ? handedOver(pipeline[0], scope) : null, scope, visit) : null);
       if (hit) return hit;
       texts = [...texts, ...withSubshell(command).flatMap((c) => [...c.texts, ...echoed(c, scope)])];
     }
@@ -119,7 +119,8 @@ function pipelinesIn(list, scope, visit, before) {
 const runsAlways = ({ words, leads }, i) => (/^do$/i.test(words[0]) && i === 0) || (/^finally$/i.test(leads[i]) && /^(try|catch|finally)$/i.test(words[0]));
 
 /** The blocks of a PowerShell command. Nobody knows which one runs, so folders and variables from before stay possible. */
-function blocksOf(command, received, scope, visit) {
+function blocksOf(command, received, piped, scope, visit) {
+  if (piped) assign(scope, "_", piped);
   for (const [i, block] of command.blocks.entries()) {
     const known = scope.variables;
     const folders = foldersOf(scope);
@@ -128,28 +129,48 @@ function blocksOf(command, received, scope, visit) {
     if (hit) return hit;
     if (!runsAlways(command, i)) addFolders(scope, folders);
     for (const [name, values] of Object.entries(known)) {
-      if (scope.variables[name] !== values) assign(scope, name, [...new Set([...values, ...scope.variables[name]])].slice(0, MAX_WORDS));
+      if (scope.variables[name] !== values) assign(scope, name, [...new Set([...values, ...(scope.variables[name] ?? [])])].slice(0, MAX_WORDS));
     }
   }
   return null;
 }
 
-const foldersOf = ({ cwd, before, stack, others }) => [{ cwd, before, stack }, ...others];
-const MAX_FOLDERS = 64;
-/** After `if (...) { cd x }` nobody knows the folder, so what follows is judged in each one. */
-function addFolders(scope, more) {
-  const seen = new Set();
-  const all = [...foldersOf(scope), ...more].filter(({ cwd, before, stack }) => {
-    const key = JSON.stringify([cwd, before, stack]);
-    return !seen.has(key) && seen.add(key);
-  });
-  if (all.length > MAX_FOLDERS) throw tooLong();
-  scope.others = all.slice(1);
+/** The values of $_ in: 'a','b' | ForEach-Object { ... }. null when a command writes into the pipe. */
+function handedOver({ words }, scope) {
+  if (!words.length || /^[\w-]+$/.test(words[0]) || !words.slice(0, -1).every((w) => w.endsWith(","))) return null;
+  return valuesOf(words.map((w) => w.replace(/,$/, "")), scope);
 }
+
+const foldersOf = ({ cwd, before, stack, others }) => [{ cwd, before, stack }, ...others];
+const MAX_FOLDERS = 256;
+const tidy = (p) => {
+  const out = [];
+  for (const part of p.toLowerCase().split(/[\\/]+/)) part === ".." && out.length ? out.pop() : part !== "." && out.push(part);
+  return out.join("/");
+};
+/** The first is the folder in which the commands most likely run. The same folder counts once. */
+function setFolders(scope, list) {
+  const known = new Map();
+  for (const folder of list) {
+    const key = list.length > 1 ? JSON.stringify([folder.cwd, ...folder.stack].map(tidy)) : "";
+    const same = known.get(key);
+    if (same) same.before = [...new Set([...same.before, ...folder.before])];
+    else known.set(key, { ...folder });
+  }
+  if (known.size > MAX_FOLDERS) throw tooLong();
+  const [first, ...others] = known.values();
+  Object.assign(scope, first, { others });
+}
+/** After `if (...) { cd x }` nobody knows the folder, so what follows is judged in each one. */
+const addFolders = (scope, more) => setFolders(scope, [...foldersOf(scope), ...more]);
 
 /** All values that the right side of a PowerShell assignment can have. */
 function valuesOf(words, scope) {
   const each = (w) => [...new Set(/^@?\(|,/.test(w) ? [w, ...items(w)] : [w])].flatMap((v) => expand(v, scope));
+  if (/^join-path$/i.test(words[0])) {
+    const [parent, child] = withoutCommon(words.slice(1)).filter((w) => !/^-(path|childpath)$/i.test(w));
+    if (parent && child) return combine([each(parent), ["\\"], each(child)]);
+  }
   if (!words.includes("+")) return words.length ? words.flatMap(each) : [""];
   return combine(words.filter((w) => w !== "+").map(each));
 }
@@ -223,6 +244,11 @@ function single(command, { pipeline, index, received }, scope, visit) {
   if (assigned) {
     const found = valuesOf(assigned.values, scope);
     for (const target of assigned.names) {
+      // $x = { ... } or $x = & program: the value is not known.
+      if (!assigned.values.length) {
+        delete scope.variables[target.toLowerCase()];
+        continue;
+      }
       const old = assigned.append ? scope.variables[target.toLowerCase()] ?? [] : [];
       assign(scope, target, old.length ? [...new Set([...combine([old, found]), ...found])].slice(0, MAX_WORDS) : found);
     }
@@ -236,7 +262,7 @@ function single(command, { pipeline, index, received }, scope, visit) {
   if (!name) for (const w of assignments) assign(scope, w.slice(0, w.indexOf("=")), expand(w.slice(w.indexOf("=") + 1), scope));
   for (const { list, items, append } of lists) assign(scope, list, [...((append && scope.variables[list.toLowerCase()]) || []), ...items]);
   for (const w of declared) assign(scope, w.slice(0, w.indexOf("=")), [w.slice(w.indexOf("=") + 1)]);
-  changeFolder(name, scope.powershell ? withoutCommon(args) : args, scope);
+  changeFolder(name, (scope.powershell ? withoutCommon(words.slice(1)) : words.slice(1)).map((w) => expand(w, scope)), scope);
 
   if (text !== null) {
     const inner = pipelines(parse(text, { powershell: innerPower }), copy(scope, { depth: scope.depth + 1, powershell: innerPower, texts: [] }), visit);
@@ -251,58 +277,56 @@ function single(command, { pipeline, index, received }, scope, visit) {
 }
 
 /** pushd and popd as in bash: +N counts from the top of the stack, -N from its end, -n does not change the folder. */
-function turnStack(name, args, scope) {
-  const all = [scope.cwd, ...scope.stack];
+function turnStack(name, args, folder) {
+  const all = [folder.cwd, ...folder.stack];
   const stay = args.includes("-n");
   const nth = args.find((a) => /^[+-]\d+$/.test(a));
   const at = nth ? (nth[0] === "+" ? Number(nth) : all.length - 1 + Number(nth)) : null;
   const word = args.find((a) => !/^(-n|[+-]\d+|--)$/.test(a));
-  const to = word === "-" ? scope.before : word && join(scope.cwd, word);
+  const to = word === "-" ? folder.before[0] : word && join(folder.cwd, word);
   let next = all;
   if (name === "popd") next = all.filter((_, i) => i !== (at ?? (stay ? 1 : 0)));
   else if (to) next = stay ? [all[0], to, ...all.slice(1)] : [to, ...all];
   else if (at !== null) next = [...all.slice(at), ...all.slice(0, at)];
   else if (all.length > 1) next = [all[1], all[0], ...all.slice(2)];
-  if (!next.length || (at !== null && (at < 0 || at >= all.length))) return;
-  if (next[0] !== scope.cwd) scope.before = scope.cwd;
-  [scope.cwd, scope.stack] = [next[0], next.slice(1)];
+  if (!next.length || (at !== null && (at < 0 || at >= all.length))) return [folder];
+  return [{ cwd: next[0], before: next[0] === folder.cwd ? folder.before : [folder.cwd], stack: next.slice(1) }];
 }
 
-/** Follows cd, `cd -`, pushd and popd, from every folder that is possible here. */
-function changeFolder(name, args, scope) {
-  const moved = scope.others.map((other) => {
-    const own = { ...scope, ...other };
-    changeOne(name, args, own);
-    return { cwd: own.cwd, before: own.before, stack: own.stack };
-  });
-  changeOne(name, args, scope);
-  if (moved.length) addFolders(Object.assign(scope, { others: [] }), moved);
+/**
+ * Follows cd, `cd -`, pushd and popd, from every folder that is possible here. `lists` holds all values of
+ * each argument: the variable of a loop leads to several folders.
+ */
+function changeFolder(name, lists, scope) {
+  if (!CD.test(name) && !/^(popd|pop-location)$/.test(name) && !(scope.powershell && /^[a-z]:$/.test(name))) return;
+  const ways = Math.max(1, ...lists.map((values) => values.length));
+  if (ways > MAX_FOLDERS) throw tooLong();
+  const next = [];
+  for (let way = 0; way < ways; way++) {
+    const args = lists.filter((values) => values.length).map((values) => values[way % values.length]);
+    for (const folder of foldersOf(scope)) next.push(...changeOne(name, args, folder, scope.powershell));
+  }
+  setFolders(scope, next);
 }
 
-function changeOne(name, args, scope) {
-  const before = scope.cwd;
+/** The folders after one change. Several only when it is not known what `cd -` goes back to. */
+function changeOne(name, args, folder, powershell) {
+  const { cwd, before, stack } = folder;
+  const go = (to) => ({ cwd: to, before: [cwd], stack });
   // `R:` alone changes the drive on Windows.
-  if (scope.powershell && /^[a-z]:$/.test(name)) return void (scope.cwd = `${name}/`);
-  if (/^(pushd|popd)$/.test(name) && !scope.powershell) return turnStack(name, args, scope);
-  if (/^(popd|pop-location)$/.test(name)) {
-    if (!scope.stack.length) return;
-    scope.cwd = scope.stack[0];
-    scope.stack = scope.stack.slice(1);
-  } else if (CD.test(name)) {
-    const to = args.find((a) => a === "-" || !/^(-.*|\/d)$/i.test(a)) ?? args.map((a) => /^-(?:path|literalpath):(.+)$/i.exec(a)?.[1]).find(Boolean);
-    if (to === "-") scope.cwd = scope.before;
-    else if (to) scope.cwd = join(before, to);
-    else if (name === "cd" && !scope.powershell) scope.cwd = os.homedir();
-    if (/^push/.test(name)) scope.stack = [before, ...scope.stack];
-  } else return;
-  scope.before = before;
+  if (powershell && /^[a-z]:$/.test(name)) return [{ ...folder, cwd: `${name}/` }];
+  if (/^(pushd|popd)$/.test(name) && !powershell) return turnStack(name, args, folder);
+  if (/^(popd|pop-location)$/.test(name)) return stack.length ? [{ ...go(stack[0]), stack: stack.slice(1) }] : [folder];
+  const to = args.find((a) => a === "-" || !/^(-.*|\/d)$/i.test(a)) ?? args.map((a) => /^-(?!stack|passt)[a-z]+:(.+)$/i.exec(a)?.[1]).find(Boolean);
+  const targets = to === "-" ? before : to ? [join(cwd, to)] : [name === "cd" && !powershell ? os.homedir() : cwd];
+  return targets.map((target) => ({ ...go(target), stack: /^push/.test(name) ? [cwd, ...stack] : stack }));
 }
 
 /** `eval "cd x"` changes the directory and the variables of the caller. */
 function pipelinesKeepScope(text, scope) {
   for (const [command] of parse(text)) {
     const { words, assignments } = unwrap(command.words);
-    changeFolder(words[0], words.slice(1).flatMap((w) => expand(w, scope)), scope);
+    changeFolder(words[0], words.slice(1).map((w) => expand(w, scope)), scope);
     if (!words.length) for (const w of assignments) assign(scope, w.slice(0, w.indexOf("=")), expand(w.slice(w.indexOf("=") + 1), scope));
   }
 }

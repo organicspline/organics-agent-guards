@@ -1,11 +1,12 @@
 "use strict";
+const { checkClock } = require("./clock");
 /** Parts of reading a command that several guards share. */
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 const INTERPRETER = /^(sh|bash|zsh|dash|ksh|fish|iex|invoke-expression|python[\d.]*|node|perl|ruby|pwsh|powershell)$/;
 const SHELL = /^(sh|bash|zsh|dash|ksh|fish|eval|pwsh|powershell|iex|invoke-expression)$/;
 const POWERSHELL = /^(pwsh|powershell|iex|invoke-expression)$/;
-const WRAPPER = /^(timeout|sudo|doas|command|exec|nohup|time|nice|env|then|do|else|if|while|until|!|\{)$/;
+const WRAPPER = /^(timeout|sudo|doas|command|exec|nohup|time|nice|env|then|do|else|if|while|until|!|\{|winpty)$/;
 
 const baseName = (word) => word.split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|ps1)$/, "");
 
@@ -87,7 +88,12 @@ function programOf(name, args) {
 const nativePath = (p, platform = process.platform) => (platform === "win32" ? p.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : p);
 
 /** A command and everything in its subshell: all of it writes into the same pipe. */
-const withSubshell = (command) => [command, ...[...command.subshell, ...command.blocks.flat()].flat().flatMap(withSubshell)];
+function withSubshell(command) {
+  checkClock();
+  return [command, ...[...command.subshell, ...command.blocks.flat()].flat().flatMap(withSubshell)];
+}
+/** The same with everything in $(...) and the like. */
+const allIn = (command) => [command, ...[...command.subshell, ...command.blocks.flat(), ...command.substitutions.flat()].flat().flatMap(allIn)];
 
 const inQuotes = (word) => (/\s/.test(word) && !word.includes('"') ? `"${word}"` : word);
 
@@ -100,8 +106,8 @@ function cmdText(args) {
 }
 
 // Without quotes, & | ( ) end a condition: what follows is a command and must stay.
-const CMD_WORD = '(?:"[^"]*"|[^\\s"=&|()<>])+';
-const CMD_FILE = '(?:"[^"]*"|[^\\s"&|()<>])+';
+const CMD_WORD = '(?:"[^"]*"|`[^]|[^\\s"=&|()<>`])+';
+const CMD_FILE = '(?:"[^"]*"|`[^]|[^\\s"&|()<>`])+';
 const CMD_IF = new RegExp(`\\bif\\s+(?:/i\\s+)?(?:not\\s+)?(?:exist\\s+(${CMD_FILE})|(?:errorlevel|defined|cmdextversion)\\s+${CMD_FILE}|${CMD_WORD}(?:\\s*==\\s*|\\s+(?:equ|neq|lss|leq|gtr|geq)\\s+)${CMD_WORD})(?=[\\s&|()<>])`, "gi");
 
 /** Text for cmd in the spelling of PowerShell: only " quotes, ^ escapes outside of it, and ' # { } ` are ordinary characters. */
@@ -120,7 +126,7 @@ function fromCmd(text) {
   }
   out = out.replace(CMD_IF, (all, file) => (file ? `test-path ${file}; ` : "; "));
   if (/\bfor\b/i.test(out)) out = out.replace(/\)\s*do\b/gi, "); ");
-  return out.replace(/(^|[&|(;]|\belse\b)\s*@[@\s]*/gi, "$1 ");
+  return out.replace(/(^|[&|(;]|\belse\b)\s*@[@\s]*/gi, "$1 ").replace(/(^|[&|(;]\s*|\belse\s+)\s*call\s+/gi, "$1 ");
 }
 
 const START = /^(start-process|saps|start)$/;
@@ -137,15 +143,16 @@ const items = (word) => word.replace(/^@?\(([^()]*)\)$/s, "$1").split(",").map(u
 
 /** The command that Start-Process, or `start` of cmd, runs in another process. null when none is named. */
 function startText(name, args) {
-  const text = startProcess(args);
+  const { text, at } = startProcess(args);
   if (name !== "start" || !text) return text;
   // As `start` of cmd everything behind the program belongs to it, also what looks like an option of Start-Process.
-  const at = args.findIndex((a) => a && !/^[-/]/.test(a));
   return `${text}; ${args.slice(at).map(inQuotes).join(" ")}`;
 }
 
+/** `at` is the place of the program in `args`. */
 function startProcess(args) {
   let program = null;
+  let place = 0;
   const rest = [];
   let next = null;
   const words = args.flatMap((a) => {
@@ -162,15 +169,18 @@ function startProcess(args) {
     else {
       // start "My title" program
       const isTitle = !next && program === null && (!word || (/^[^\\/]*\s[^\\/]*$/.test(word) && i < words.length - 1));
-      if (next === "program" || (!next && program === null)) program = isTitle ? null : unquote(word);
+      if (next === "program" || (!next && program === null)) {
+        program = isTitle ? null : unquote(word);
+        place = i;
+      }
       else if (next !== "skip") rest.push(...items(word));
       if (!word.endsWith(",")) next = null;
     }
   }
-  return program && [inQuotes(program), ...rest].join(" ");
+  return { text: program && [inQuotes(program), ...rest].join(" "), at: Math.max(0, args.indexOf(words[place])) };
 }
 
-const COMMON = /^-(ea|ev|wa|wv|infa|iv|proga|ov|ob|pv|error[a-z]+|warning[a-z]+|inf[a-z]+|prog[a-z]+|out[a-z]+|pipe[a-z]*)$/i;
+const COMMON = /^-(ea|ev|wa|wv|infa|iv|proga|ov|ob|pv|error[a-z]+|warning[a-z]+|inf[a-z]+|pro[a-z]*|out[a-z]+|pi[a-z]*)$/i;
 /** Without the options that every PowerShell cmdlet has, and their values. */
 const withoutCommon = (args) => args.filter((a, i) => !COMMON.test(a) && !COMMON.test(args[i - 1] ?? ""));
 
@@ -201,6 +211,12 @@ function powershellAssignment(words) {
   return { names: [...names, ...(more?.names ?? [])], append: !!operator[1] || !!more?.append, values: more ? more.values : values };
 }
 
+const ARGUMENT = `("[^"]*"|'[^']*'|[^\\s()'",;]+)`;
+const JOIN_PATH = new RegExp(`\\(\\s*join-path\\s+(?:-path\\s+)?${ARGUMENT}\\s+(?:-childpath\\s+)?${ARGUMENT}\\s*\\)`, "gi");
+const SAME_PATH = new RegExp(`\\(\\s*(?:resolve-path|rvpa|convert-path|get-item|gi)\\s+(?:-(?:literal)?path\\s+)?${ARGUMENT}\\s*\\)(?:\\.(?:path|fullname|providerpath)\\b)?`, "gi");
+/** (Join-Path a b) and (Resolve-Path a).Path as the path they give. */
+const plainPaths = (word) => (word.includes("(") ? word.replace(JOIN_PATH, (all, a, b) => `${unquote(a)}\\${unquote(b)}`).replace(SAME_PATH, (all, a) => unquote(a)) : word);
+
 const CONTROL = /^(if|elseif|else|while|until|do|for|foreach|switch|try|catch|finally|begin|process|end|trap|function|filter|class|enum)$/i;
 /**
  * The words of a PowerShell command without `param(...)`. Empty for a statement such as `if (...) { ... }`:
@@ -213,4 +229,4 @@ function powershellWords(command, index) {
   return command.blocks.length || /^(function|filter|class|enum)$/i.test(words[0]) || words.slice(1).every((w) => w.startsWith("(")) ? [] : words;
 }
 
-module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, CONTROL, withoutCommon, cmdText, START, startText, items, powershellAssignment, powershellWords };
+module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, allIn, plainPaths, CONTROL, withoutCommon, cmdText, START, startText, items, powershellAssignment, powershellWords };

@@ -43,8 +43,8 @@ const isEmpty = (command) => Object.values(command).every((list) => !list.length
 
 /** How deep $(( is read both as arithmetic and as a command. Every level doubles the work. */
 const MAX_READINGS = 2;
-/** Deeper than this Node runs out of stack at a place that nobody can foresee. */
-const MAX_NESTED = 400;
+/** Every level is read again by what surrounds it. No script that a person reads is nested this deep. */
+const MAX_NESTED = 50;
 
 /** Words of PowerShell that can stand directly in front of {, also behind another block: } else{ */
 const BEFORE_BLOCK = /^(else|elseif|catch|finally|while|until|begin|process|end)$/i;

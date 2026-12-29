@@ -4,11 +4,13 @@
 
 Closes gaps on Windows. **Update if you use PowerShell or cmd:** with 0.2.0, some everyday spellings got past the guards, among them deleting a file in a `read-only` place.
 
-- PowerShell: assignments in all common spellings (`$d='X:\'`, `[string]$d = ...`, `$d += ...`, `Set-Variable`), `cd` and variables inside `{ ... }`, and commands behind `$result =` are followed, by every guard.
-- `untrusted-code` looks into PowerShell blocks, `cmd /c` and `Start-Process`.
-- `secret-files` knows `findstr`, `switch -File`, `fc` and `certutil`.
+- PowerShell: assignments in all common spellings (`$d='X:\'`, `[string]$d = ...`, `$d += ...`, `Set-Variable`), `cd` and variables inside `{ ... }`, commands behind `$result =`, `Join-Path` and splatting (`@options`) are followed, by every guard. After `if (...) { cd x }` both folders count.
+- `untrusted-code` looks into PowerShell blocks, `cmd /c` and `Start-Process`, and stops `iex` with `DownloadString` or a download inside a text.
+- `cmd /c` is read by the rules of cmd: `^`, `if`, `for`, `@`, `call`.
+- `secret-files` knows `findstr`, `switch -File`, `fc`, `certutil`, `find` of cmd, `[IO.File]::ReadAllText($file)` and `-InFile`.
 - `protected-places` knows `/proc/cygdrive/x`.
-- Fewer false alarms: a folder that is named like a protected drive (`C:/x`), `cmd /c type` and reading inside `if`, `try` and `foreach` in a `read-only` place.
+- Fewer false alarms: a folder that is named like a protected drive (`C:/x`), `cmd /c type` an option such as `/E`, and reading inside `if`, `try`, `foreach` and `ForEach-Object` in a `read-only` place.
+- Commands that are nested more than 50 levels deep are denied as too long to check.
 
 ## 0.2.0 (2026-12-28)
 

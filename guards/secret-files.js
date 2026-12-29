@@ -179,6 +179,9 @@ function secretInPowershell(source, cwd, options) {
   return null;
 }
 
+/** [IO.File]::ReadAllText($f) with the value of $f */
+const READ_CALL = /(?:Read(?:All\w+|Lines)|Open(?:Text|Read)|StreamReader\]::new)\(\s*["']?([^"'),]+)/i;
+
 /** Secret file as a quoted text of a program, such as open(".env"). Loading it with dotenv shows nothing. */
 function secretInText(name, text, cwd, options, depth = 0, shown = false) {
   const quotes = /^(node|deno|bun)$/.test(name) ? /(["'`])([^"'`\n]{1,300})\1/g : /(["'])((?:\\.|(?!\1)[^\\\n]){1,300})\1/g;
@@ -281,6 +284,14 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
   if (name === "cut" && /^\.env(\.|$)|\.env$/.test(baseName(args.at(-1) || "")) && /^(-s -d ?= -f ?1|-d ?= -f ?1 -s|-d ?= -s -f ?1)$/.test(args.slice(0, -1).join(" "))) return null;
   if (PRINTERS.test(name) || (SEARCHERS.test(name) && name !== "perl")) {
     const hit = fromSubstitution(args, cwd, options);
+    if (hit) return hit;
+  }
+  if (visited.powershell) {
+    const opened = [visited.program, ...args].map((w) => READ_CALL.exec(w)?.[1]).filter(Boolean);
+    const sent = /^(irm|iwr|invoke-restmethod|invoke-webrequest)$/.test(name) ? args.filter((a, i) => /^-inf(i(le?)?)?$/i.test(args[i - 1] ?? "")) : [];
+    // find "text" file, as in cmd, not find . -name "*.key". /c only counts.
+    const searched = name === "find" && !args.some((a) => /^\/{1,2}c$|^-/i.test(a)) ? args.filter((a) => !/^\/{1,2}\w+$/.test(a)).slice(1) : [];
+    const hit = find([...opened, ...sent, ...searched]);
     if (hit) return hit;
   }
   if (name === "switch" && visited.powershell) return find(args.filter((a, i) => /^-f(i(le?)?)?$/i.test(args[i - 1] ?? "")));

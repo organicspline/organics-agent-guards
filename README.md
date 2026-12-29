@@ -205,7 +205,7 @@ Settings inside a project folder are ignored on purpose. Otherwise a cloned repo
 It reads the call of the agent. It cannot see what happens after a program has started. So these still reach a protected place:
 
 - **Programs that open files by themselves:** a Blender, After Effects or Office file with links to the server, a script that has the path inside, a build tool with a config file, an MCP server that gets no path in its call.
-- **Paths that are put together:** strings joined or encoded inside a script, `Join-Path` with a variable, a path read from a file.
+- **Paths that are put together:** strings joined or encoded inside a script, a path read from a file.
 - **Other ways to the same data:** another drive letter, mount, computer name or IP address that you did not list (a short name such as `nas` when you listed `nas.example.lan`), short 8.3 names, `ssh`, `ftp://` or `rsync://` to the server, a wildcard that runs through a link, search indexes such as Spotlight.
 - **Names only:** `echo R:/folder/*` can still list file names.
 - **What was set up before:** shell aliases, functions in your profile, a program that is already running.
@@ -214,9 +214,9 @@ What really protects: access rights on the server, a separate account for the ag
 
 ### The other guards
 
-- **secret-files:** a recursive search such as `grep -r` over a folder that also contains such a file, copying the file first and reading the copy, archives, `printenv`, editors, commands inside `su -c` or a container, variables that were already loaded, programs that print their settings, and MCP tools. Editing `.env` through a shell command is not stopped. It knows common names only, add your own under `files`.
+- **secret-files:** a recursive search such as `grep -r` over a folder that also contains such a file, copying the file first and reading the copy, archives, `printenv`, editors, commands inside `su -c` or a container, variables that were already loaded, programs that print their settings, `copy .env con` and `for /f` in cmd, and MCP tools. Editing `.env` through a shell command is not stopped. It knows common names only, add your own under `files`.
 - **work-copies:** plain copies and clones, targets that are only a variable, and work copies that Claude Code creates by itself.
-- **untrusted-code:** a download that is saved first and started later, commands in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, `case` inside a quoted `$(...)`, system package managers (brew, apt, winget), `Install-Module` in PowerShell, Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
+- **untrusted-code:** a download that is saved first and started later, commands and downloads in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, `case` inside a quoted `$(...)`, system package managers (brew, apt, winget), `Install-Module` in PowerShell, Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
 - **desktop-control:** clicking and typing into a terminal that is already open. Close terminals and stay at the screen. Other desktop control servers are not covered.
 - **plain-dash:** text written through shell commands, and the agent's chat replies.
 - **repo-freshness:** changes that arrive on the remote during a session.
@@ -226,7 +226,7 @@ What really protects: access rights on the server, a separate account for the ag
 
 ### Tested with
 
-Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. On macOS, installation, removal, the first four guards and the prompt of `"mode": "ask"` were also tried in real Claude Code sessions. The desktop guard ran there against a stand-in server, not against the real Windows-MCP. `protected-places` and `secret-files` were tried in real sessions on macOS with local folders, not with a real network drive and not on Windows. The new guards also judged about 39,500 commands from earlier sessions, to find false alarms. Codex and other agents are not supported.
+Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. On macOS, installation, removal, the first four guards and the prompt of `"mode": "ask"` were also tried in real Claude Code sessions. The desktop guard ran there against a stand-in server, not against the real Windows-MCP. `protected-places` and `secret-files` were tried in real sessions on macOS with local folders. On Windows 11 with PowerShell 5.1, `protected-places`, `secret-files` and `untrusted-code` were tried in real sessions with a mapped network drive that led to the same computer, not with a server of its own. PowerShell 7 and `"mode": "ask"` on Windows were not tried. The guards also judged about 80,000 commands from earlier sessions, to find false alarms, but only about 250 of them came from PowerShell. Codex and other agents are not supported.
 
 **If you scan this repository:** pattern-based scanners report it as dangerous, because the tests and this README contain the commands that the guards stop.
 
