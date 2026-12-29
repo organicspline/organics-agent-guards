@@ -218,7 +218,11 @@ function reader(source, powershell, level = 0) {
         const [inner] = entry;
         const at = inner.words.findIndex((w) => w.includes("="));
         const words = at === -1 ? [] : [inner.words[at].replace(/^[^=]*=/, ""), ...inner.words.slice(at + 1)].filter(Boolean);
-        command.substitutions.push(...entry.flatMap((c) => [...c.substitutions, ...c.blocks]));
+        command.substitutions.push(...entry.flatMap((c) => c.substitutions));
+        for (const inside of entry.flatMap((c) => c.blocks)) {
+          command.blocks.push(inside);
+          command.leads.push("");
+        }
         const runs = /^[a-z][\w.-]*$/i.test(words[0]) && words.length > 1;
         if (runs || entry.length > 1) command.substitutions.push([[{ ...inner, words: runs ? words : [], substitutions: [], blocks: [], leads: [] }, ...entry.slice(1)]]);
       }

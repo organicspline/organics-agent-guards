@@ -99,23 +99,30 @@ function cmdText(args) {
   return { at, text: fromCmd([first, ...rest.map(inQuotes)].join(" ")) };
 }
 
-/** Text for cmd in the spelling of PowerShell: only " quotes, ^ escapes, and ' # { } ` are ordinary characters. */
+const CMD_WORD = '(?:"[^"]*"|[^\\s"=])+';
+const CMD_IF = new RegExp(`\\bif\\s+(?:/i\\s+)?(?:not\\s+)?(?:exist\\s+("[^"]*"|[^\\s"]+)|(?:errorlevel|defined|cmdextversion)\\s+\\S+|${CMD_WORD}(?:\\s*==\\s*|\\s+(?:equ|neq|lss|leq|gtr|geq)\\s+)${CMD_WORD})\\s+`, "gi");
+
+/** Text for cmd in the spelling of PowerShell: only " quotes, ^ escapes outside of it, and ' # { } ` are ordinary characters. */
 function fromCmd(text) {
   let quoted = false;
-  const same = text.replace(/\^([^])|[^]/g, (c, escaped) => {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    let c = text[i];
     if (c === '"') quoted = !quoted;
-    if (escaped !== undefined && !quoted) return /\s/.test(escaped) ? escaped : `\`${escaped}`;
-    if (escaped !== undefined) return c[0] + (/[`$]/.test(escaped) ? `\`${escaped}` : escaped);
-    return (quoted ? /[`$]/ : /['#{}`$]/).test(c) ? `\`${c}` : c;
-  });
-  return same
-    .replace(/(^|[&|(]\s*)@/g, "$1")
-    .replace(/\bif\s+(?:\/i\s+)?(?:not\s+)?(?:exist\s+("[^"]*"|[^\s"]+)|(?:errorlevel|defined)\s+\S+|(?:"[^"]*"|[^\s"=]+)\s*==\s*(?:"[^"]*"|[^\s"]+))\s+/gi, (all, file) => (file ? `test-path ${file}; ` : ""))
-    .replace(/(\bfor\s[^()&|]{0,200}\([^()]{0,4000}\))\s*do\s+/gi, "$1; ");
+    else if (c === "^" && !quoted) {
+      c = text[++i] ?? "";
+      out += /^\s?$/.test(c) ? c : `\`${c}`;
+      continue;
+    }
+    out += (quoted ? /[`$]/ : /['#{}`$]/).test(c) ? `\`${c}` : c;
+  }
+  out = out.replace(CMD_IF, (all, file) => (file ? `test-path ${file}; ` : "; "));
+  if (/\bfor\b/i.test(out)) out = out.replace(/\)\s*do\b/gi, "); ");
+  return out.replace(/(^|[&|(;]|\belse\b)\s*@[@\s]*/gi, "$1 ");
 }
 
 const START = /^(start-process|saps|start)$/;
-const START_OPTIONS = [["program", "filepath"], ["rest", "argumentlist args"], ["skip", "workingdirectory windowstyle verb credential environment redirectstandardinput redirectstandardoutput redirectstandarderror"], ["", "wait nonewwindow passthru loaduserprofile usenewenvironment confirm whatif"]];
+const START_OPTIONS = [["program", "filepath"], ["rest", "argumentlist args"], ["skip", "workingdirectory windowstyle verb credential environment redirectstandardinput redirectstandardoutput redirectstandarderror erroraction ea warningaction wa informationaction infa progressaction proga errorvariable ev warningvariable wv informationvariable iv outvariable ov outbuffer ob pipelinevariable pv"], ["", "verbose vb debug db wait nonewwindow passthru loaduserprofile usenewenvironment confirm whatif"]];
 /** What follows an option of Start-Process, which may be shortened. undefined: not an option of it. */
 const startOption = (option) => START_OPTIONS.find(([, names]) => names.split(" ").some((name) => name.startsWith(option)))?.[0];
 const unquote = (text) => text.trim().replace(/^(['"])(.*)\1$/s, "$2");
@@ -148,6 +155,10 @@ function startText(args) {
   }
   return program && [inQuotes(program), ...rest].join(" ");
 }
+
+const COMMON = /^-(erroraction|ea|warningaction|wa|informationaction|infa|progressaction|proga|errorvariable|ev|warningvariable|wv|informationvariable|iv|outvariable|ov|outbuffer|ob|pipelinevariable|pv)$/i;
+/** Without the options that every PowerShell cmdlet has, and their values. */
+const withoutCommon = (args) => args.filter((a, i) => !COMMON.test(a) && !COMMON.test(args[i - 1] ?? ""));
 
 const TYPES = /^(?:\[[\w.,[\]]+\])+/;
 const TARGET = /^\$(?:\{([^{}]+)\}|((?:\w+:)?\w+))/;
@@ -188,4 +199,4 @@ function powershellWords(command, index) {
   return command.blocks.length || /^(function|filter|class|enum)$/i.test(words[0]) || words.slice(1).every((w) => w.startsWith("(")) ? [] : words;
 }
 
-module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, CONTROL, cmdText, START, startText, items, powershellAssignment, powershellWords };
+module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, CONTROL, withoutCommon, cmdText, START, startText, items, powershellAssignment, powershellWords };

@@ -7,7 +7,7 @@ const os = require("os");
 const { parse } = require("./shell");
 const { tooLong } = require("./io");
 const { MAX_MS, startClock, checkClock } = require("./clock");
-const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell, cmdText, START, startText, items, powershellAssignment, powershellWords } = require("./command");
+const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell, withoutCommon, cmdText, START, startText, items, powershellAssignment, powershellWords } = require("./command");
 
 const MAX_DEPTH = 5;
 const MAX_WORDS = 200;
@@ -115,22 +115,18 @@ function pipelinesIn(list, scope, visit, before) {
   return null;
 }
 
-/** These run their block in place. Others may define a function or start a job, so nothing stays behind. */
-const RUNS_BLOCK = /^(if|elseif|else|while|until|do|for|foreach|switch|try|catch|finally|begin|process|end|%|foreach-object|\?|where|where-object|measure-command|\.)$/i;
+/** These blocks run for sure. */
+const ALWAYS = /^(finally|do|begin|process|end)$/i;
 
-/** The blocks of a PowerShell command. Nobody knows which one runs, so a variable keeps its values from before and from each block. */
+/** The blocks of a PowerShell command. Nobody knows which one runs, so folders and variables from before stay possible. */
 function blocksOf(command, received, scope, visit) {
-  const words = powershellAssignment(command.words)?.values ?? command.words;
-  const stays = !words.length || RUNS_BLOCK.test(words[0]);
   for (const [i, block] of command.blocks.entries()) {
     const known = scope.variables;
     const folders = foldersOf(scope);
-    const own = stays ? Object.assign(scope, { variables: Object.assign(Object.create(null), known) }) : copy(scope);
-    const hit = pipelinesIn(block, own, visit, received);
+    scope.variables = Object.assign(Object.create(null), known);
+    const hit = pipelinesIn(block, scope, visit, received);
     if (hit) return hit;
-    if (!stays) continue;
-    // Only these blocks run for sure: & { }, do { }, finally { }
-    if (!/^(|finally|do|begin|process|end|\.|measure-command)$/i.test(command.leads[i])) addFolders(scope, folders);
+    if (!ALWAYS.test(command.leads[i])) addFolders(scope, folders);
     for (const [name, values] of Object.entries(known)) {
       if (scope.variables[name] !== values) assign(scope, name, [...new Set([...values, ...scope.variables[name]])].slice(0, MAX_WORDS));
     }
@@ -139,7 +135,7 @@ function blocksOf(command, received, scope, visit) {
 }
 
 const foldersOf = ({ cwd, before, stack, others }) => [{ cwd, before, stack }, ...others];
-const MAX_FOLDERS = 16;
+const MAX_FOLDERS = 64;
 /** After `if (...) { cd x }` nobody knows the folder, so what follows is judged in each one. */
 function addFolders(scope, more) {
   const seen = new Set();
@@ -234,13 +230,13 @@ function single(command, { pipeline, index, received }, scope, visit) {
     if (/^[a-z?%][\w.-]*$/i.test(assigned.values[0])) return single({ ...command, words: assigned.values }, { pipeline, index, received }, scope, visit);
   }
   if (scope.powershell && /^(set-variable|sv|new-variable|nv|set)$/.test(name) && !declared.length) {
-    const [target, value] = setVariable(args);
+    const [target, value] = setVariable(withoutCommon(args));
     if (target && value !== undefined) assign(scope, target, [value]);
   }
   if (!name) for (const w of assignments) assign(scope, w.slice(0, w.indexOf("=")), expand(w.slice(w.indexOf("=") + 1), scope));
   for (const { list, items, append } of lists) assign(scope, list, [...((append && scope.variables[list.toLowerCase()]) || []), ...items]);
   for (const w of declared) assign(scope, w.slice(0, w.indexOf("=")), [w.slice(w.indexOf("=") + 1)]);
-  changeFolder(name, args, scope);
+  changeFolder(name, scope.powershell ? withoutCommon(args) : args, scope);
 
   if (text !== null) {
     const inner = pipelines(parse(text, { powershell: innerPower }), copy(scope, { depth: scope.depth + 1, powershell: innerPower, texts: [] }), visit);
