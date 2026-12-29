@@ -99,8 +99,10 @@ function cmdText(args) {
   return { at, text: fromCmd([first, ...rest.map(inQuotes)].join(" ")) };
 }
 
-const CMD_WORD = '(?:"[^"]*"|[^\\s"=])+';
-const CMD_IF = new RegExp(`\\bif\\s+(?:/i\\s+)?(?:not\\s+)?(?:exist\\s+("[^"]*"|[^\\s"]+)|(?:errorlevel|defined|cmdextversion)\\s+\\S+|${CMD_WORD}(?:\\s*==\\s*|\\s+(?:equ|neq|lss|leq|gtr|geq)\\s+)${CMD_WORD})\\s+`, "gi");
+// Without quotes, & | ( ) end a condition: what follows is a command and must stay.
+const CMD_WORD = '(?:"[^"]*"|[^\\s"=&|()<>])+';
+const CMD_FILE = '(?:"[^"]*"|[^\\s"&|()<>])+';
+const CMD_IF = new RegExp(`\\bif\\s+(?:/i\\s+)?(?:not\\s+)?(?:exist\\s+(${CMD_FILE})|(?:errorlevel|defined|cmdextversion)\\s+${CMD_FILE}|${CMD_WORD}(?:\\s*==\\s*|\\s+(?:equ|neq|lss|leq|gtr|geq)\\s+)${CMD_WORD})(?=[\\s&|()<>])`, "gi");
 
 /** Text for cmd in the spelling of PowerShell: only " quotes, ^ escapes outside of it, and ' # { } ` are ordinary characters. */
 function fromCmd(text) {
@@ -124,13 +126,25 @@ function fromCmd(text) {
 const START = /^(start-process|saps|start)$/;
 const START_OPTIONS = [["program", "filepath"], ["rest", "argumentlist args"], ["skip", "workingdirectory windowstyle verb credential environment redirectstandardinput redirectstandardoutput redirectstandarderror erroraction ea warningaction wa informationaction infa progressaction proga errorvariable ev warningvariable wv informationvariable iv outvariable ov outbuffer ob pipelinevariable pv"], ["", "verbose vb debug db wait nonewwindow passthru loaduserprofile usenewenvironment confirm whatif"]];
 /** What follows an option of Start-Process, which may be shortened. undefined: not an option of it. */
-const startOption = (option) => START_OPTIONS.find(([, names]) => names.split(" ").some((name) => name.startsWith(option)))?.[0];
+function startOption(option) {
+  const exact = START_OPTIONS.find(([, names]) => names.split(" ").includes(option));
+  const kinds = START_OPTIONS.filter(([, names]) => names.split(" ").some((name) => name.startsWith(option)));
+  return (exact ?? (kinds.length === 1 ? kinds[0] : []))[0];
+}
 const unquote = (text) => text.trim().replace(/^(['"])(.*)\1$/s, "$2");
 /** 'a','b' and @('a', 'b') as single texts. */
 const items = (word) => word.replace(/^@?\(([^()]*)\)$/s, "$1").split(",").map(unquote).filter(Boolean);
 
 /** The command that Start-Process, or `start` of cmd, runs in another process. null when none is named. */
-function startText(args) {
+function startText(name, args) {
+  const text = startProcess(args);
+  if (name !== "start" || !text) return text;
+  // As `start` of cmd everything behind the program belongs to it, also what looks like an option of Start-Process.
+  const at = args.findIndex((a) => a && !/^[-/]/.test(a));
+  return `${text}; ${args.slice(at).map(inQuotes).join(" ")}`;
+}
+
+function startProcess(args) {
   let program = null;
   const rest = [];
   let next = null;
@@ -156,7 +170,7 @@ function startText(args) {
   return program && [inQuotes(program), ...rest].join(" ");
 }
 
-const COMMON = /^-(erroraction|ea|warningaction|wa|informationaction|infa|progressaction|proga|errorvariable|ev|warningvariable|wv|informationvariable|iv|outvariable|ov|outbuffer|ob|pipelinevariable|pv)$/i;
+const COMMON = /^-(ea|ev|wa|wv|infa|iv|proga|ov|ob|pv|error[a-z]+|warning[a-z]+|inf[a-z]+|prog[a-z]+|out[a-z]+|pipe[a-z]*)$/i;
 /** Without the options that every PowerShell cmdlet has, and their values. */
 const withoutCommon = (args) => args.filter((a, i) => !COMMON.test(a) && !COMMON.test(args[i - 1] ?? ""));
 

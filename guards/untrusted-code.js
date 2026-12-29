@@ -221,7 +221,7 @@ function foreignInCommand(command, scope, input, index) {
     if (inner) return inner;
   }
   // cmd and Start-Process read \ as part of a path, as PowerShell does.
-  const started = name === "cmd" ? cmdText(args)?.text : START.test(name) ? startText(args) : null;
+  const started = name === "cmd" ? cmdText(args)?.text : START.test(name) ? startText(name, args) : null;
   if (started) {
     const inner = findForeign(started, { ...inside, input: NO_INPUT, powershell: true });
     if (inner) return inner;

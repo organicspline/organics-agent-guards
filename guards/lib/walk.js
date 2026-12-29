@@ -115,8 +115,8 @@ function pipelinesIn(list, scope, visit, before) {
   return null;
 }
 
-/** These blocks run for sure. */
-const ALWAYS = /^(finally|do|begin|process|end)$/i;
+/** do { } and finally { } run for sure, when they are statements and not arguments. */
+const runsAlways = ({ words, leads }, i) => (/^do$/i.test(words[0]) && i === 0) || (/^finally$/i.test(leads[i]) && /^(try|catch|finally)$/i.test(words[0]));
 
 /** The blocks of a PowerShell command. Nobody knows which one runs, so folders and variables from before stay possible. */
 function blocksOf(command, received, scope, visit) {
@@ -126,7 +126,7 @@ function blocksOf(command, received, scope, visit) {
     scope.variables = Object.assign(Object.create(null), known);
     const hit = pipelinesIn(block, scope, visit, received);
     if (hit) return hit;
-    if (!ALWAYS.test(command.leads[i])) addFolders(scope, folders);
+    if (!runsAlways(command, i)) addFolders(scope, folders);
     for (const [name, values] of Object.entries(known)) {
       if (scope.variables[name] !== values) assign(scope, name, [...new Set([...values, ...scope.variables[name]])].slice(0, MAX_WORDS));
     }
@@ -193,7 +193,7 @@ function single(command, { pipeline, index, received }, scope, visit) {
   const declared = DECLARE.test(name) ? args.filter((w) => ASSIGNMENT.test(w)) : [];
 
   const cmd = name === "cmd" ? cmdText(args) : null;
-  const program = SHELL.test(name) ? programOf(name, args) : START.test(name) ? { text: startText(args) } : cmd;
+  const program = SHELL.test(name) ? programOf(name, args) : START.test(name) ? { text: startText(name, args) } : cmd;
   // cmd has no \ as escape either.
   const innerPower = POWERSHELL.test(name) || name === "cmd" || START.test(name);
   const lists = command.arrays.map(({ name: list, words: items, append }) => ({ list, append, items: expandAll(items) }));
@@ -289,7 +289,7 @@ function changeOne(name, args, scope) {
     scope.cwd = scope.stack[0];
     scope.stack = scope.stack.slice(1);
   } else if (CD.test(name)) {
-    const to = args.find((a) => a === "-" || !/^(-.*|\/d)$/i.test(a));
+    const to = args.find((a) => a === "-" || !/^(-.*|\/d)$/i.test(a)) ?? args.map((a) => /^-(?:path|literalpath):(.+)$/i.exec(a)?.[1]).find(Boolean);
     if (to === "-") scope.cwd = scope.before;
     else if (to) scope.cwd = join(before, to);
     else if (name === "cd" && !scope.powershell) scope.cwd = os.homedir();
