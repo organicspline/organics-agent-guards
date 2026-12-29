@@ -141,9 +141,11 @@ function setsProperty({ powershell, raw, valuesOf }, isInside) {
 const holdsFiles = ({ powershell, valuesOf }, { words }, isInside) => powershell && words.some((w) => /\$/.test(w) && valuesOf(w).some(isInside));
 
 /** Takes what comes through the pipe as text. A command that writes needs a file that is named and known: -Path { $_.FullName } is not. */
-function takesText({ name, args, raw, command, valuesOf }, isInside) {
+function takesText({ name, args, raw, command, pipeline, valuesOf }, isInside) {
   if (command.blocks.length) return false;
-  if (/^(convertfrom-(json|csv)|clip|set-clipboard|scb|out-gridview|ogv|measure|group)$/.test(name) || INTERPRETER.test(name)) return true;
+  if (/^(convertfrom-(json|csv)|clip|set-clipboard|scb|out-gridview|ogv|measure|group)$/.test(name)) return true;
+  // Lines of a file go into a script. Not files, and not a program that stands in the command: perl -ne unlink
+  if (/^(python[\d.]*|node|ruby|perl)$/.test(name)) return /^[^-]/.test(args[0] ?? "") && pipeline[0].words.length === 1 && /^@?\(?(get-content|gc|cat|type|git)\b/i.test(valuesOf(pipeline[0].words[0])[0] ?? "");
   if (/^(%|foreach|foreach-object)$/.test(name)) return args.length === 1 && /^(name|basename|fullname|extension|length)$/i.test(args[0]);
   if (/^(copy-item|cpi|cp|copy)$/.test(name)) return args.length === 2 && /^-destination$/i.test(args[0]) && !isInside(args[1]) && !/[$({]/.test(args[1]);
   if (!/^(set-content|sc|add-content|ac|out-file|export-csv|epcsv|tee-object)$/.test(name)) return false;

@@ -1,4 +1,4 @@
-<!-- README.md 270df1852ee0 -->
+<!-- README.md 33e7caff4338 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -211,6 +211,8 @@ Lee la llamada del agente. No puede ver lo que ocurre después de que un program
 - **Otros caminos a los mismos datos:** otra letra de unidad, punto de montaje, nombre de equipo o dirección IP que no indicaste (un nombre corto como `nas` si indicaste `nas.example.lan`), nombres cortos 8.3, `ssh`, `ftp://` o `rsync://` al servidor, un comodín que pasa por un enlace, índices de búsqueda como Spotlight.
 - **Solo nombres:** `echo R:/carpeta/*` todavía puede listar nombres de archivos.
 - **Lo que se configuró antes:** alias de la shell, funciones de tu perfil, un programa que ya está en marcha.
+
+En los lugares `read-only` el guard a veces detiene demasiado. En PowerShell, una variable que contuvo una vez archivos de allí cuenta como parte del lugar hasta el final del comando, aunque después reciba otro valor. Copiar un archivo de allí a través de una variable se detiene en muchas formas de escribirlo. Casi siempre ayuda otro nombre de variable o la ruta completa en lugar de la variable.
 
 Lo que protege de verdad: los permisos de acceso en el servidor, una cuenta propia para el agente sin esos permisos, una unidad que no está conectada mientras el agente trabaja y una copia de seguridad. Usa este guard como segunda capa contra descuidos. Un agente que te configure los guards debe decírtelo antes de que elijas, y la skill de configuración está escrita así.
 

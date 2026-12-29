@@ -1,4 +1,4 @@
-<!-- README.md 270df1852ee0 -->
+<!-- README.md 33e7caff4338 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -211,6 +211,8 @@ Der Guard liest den Aufruf des Agenten. Was passiert, nachdem ein Programm gesta
 - **Andere Wege zu denselben Daten:** ein anderer Laufwerksbuchstabe, Einhängepunkt, Rechnername oder eine IP-Adresse, die du nicht eingetragen hast (ein Kurzname wie `nas`, wenn du `nas.example.lan` eingetragen hast), kurze 8.3-Namen, `ssh`, `ftp://` oder `rsync://` auf den Server, ein Platzhalter, der durch eine Verknüpfung läuft, Suchindizes wie Spotlight.
 - **Nur Namen:** `echo R:/ordner/*` kann weiterhin Dateinamen auflisten.
 - **Was vorher eingerichtet wurde:** Aliase der Shell, Funktionen in deinem Profil, ein Programm, das schon läuft.
+
+An Orten mit `read-only` stoppt der Guard manchmal zu viel. In PowerShell zählt eine Variable, die einmal Dateien von dort enthielt, bis zum Ende des Befehls als Teil des Ortes, auch wenn sie danach einen anderen Wert bekommt. Kopieren von dort über eine Variable stoppt er in vielen Schreibweisen. Meist hilft ein anderer Variablenname oder der volle Pfad statt der Variablen.
 
 Was wirklich schützt: Zugriffsrechte auf dem Server, ein eigenes Konto für den Agenten ohne diese Rechte, ein Laufwerk, das nicht verbunden ist, während der Agent arbeitet, und eine Sicherung. Nimm diesen Guard als zweite Schicht gegen Versehen. Ein Agent, der die Guards für dich einrichtet, muss dir das sagen, bevor du auswählst. Der Setup-Skill ist so geschrieben.
 

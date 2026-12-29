@@ -210,6 +210,8 @@ It reads the call of the agent. It cannot see what happens after a program has s
 - **Names only:** `echo R:/folder/*` can still list file names.
 - **What was set up before:** shell aliases, functions in your profile, a program that is already running.
 
+In `read-only` places the guard sometimes stops too much. In PowerShell a variable that held files from there once counts as part of the place until the end of the command, even after you gave it another value. Copying a file from there through a variable is stopped in many spellings. Another variable name, or the full path instead of a variable, mostly helps.
+
 What really protects: access rights on the server, a separate account for the agent without those rights, a drive that is not connected while the agent works, and a backup. Use this guard as a second layer against mistakes. An agent that sets the guards up for you must tell you this before you choose, the setup skill is written that way.
 
 ### The other guards

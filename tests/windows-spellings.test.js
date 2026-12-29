@@ -842,6 +842,33 @@ each("place, where a variable comes from, allowed", place, "PowerShell", null, [
   "gci X:\\ro | % { $a += $_.Name }; $a",
 ]);
 
+each("place, names and scripts, stopped", place, "PowerShell", "deny", [
+  "$h = @{ C = 'attrib'; F = (gci X:\\ro) }; & $h.C +r X:\\ro\\a",
+  "$h = @{ C = 'cmd'; F = (gci X:\\ro) }; & $h.C /c 'attrib +r X:\\ro\\a'",
+  "$h = @{ C = 'powershell'; F = (gci X:\\ro) }; & $h.C -c 'Set-Content X:\\ro\\a x'",
+  "$l = gci X:\\ro; $l | perl -nle unlink",
+  "$l = gci X:\\ro; $l | python -c 'import sys'",
+  "$l = gci X:\\ro; $l | node x.js",
+  "$l = gci X:\\ro; $l | bash",
+  "$t = gc X:\\ro\\list.txt; $t | bash",
+  "$t = gc X:\\ro\\list.txt; $t | perl -ne 'unlink'",
+  "function G { gci X:\\ro }; $l = (G).FullName, (G).Name; node x.js $l",
+  "node x.js (gci X:\\ro).FullName, (gci C:\\a).Name",
+  "function G { gci X:\\ro }; node x.js \"$((G).FullName) $((G).Name)\"",
+  "$h = @{ Name = (gci X:\\ro) }; node x.js $h.Name",
+  "$h = @{}; $h.Name = gci X:\\ro; node x.js $h.Name",
+  "$h = @{}; $h['Name'] = gci X:\\ro; node x.js $h.Name",
+  "$h = @{}; gci X:\\ro | % { $h.Name = $_ }; node x.js $h.Name",
+  "$h = [ordered]@{ Name = (gci X:\\ro) }; node x.js $h.Name",
+  "$l = gci X:\\ro | % { $_.FullName }\n$l | python del.py",
+]);
+
+each("place, names and scripts, allowed", place, "PowerShell", null, [
+  "$n = (gci X:\\ro | Measure-Object).Count; $n",
+  "$h = @{ Name = 'a' }; node x.js $h.Name; gc X:\\ro\\a",
+  "function G { gci X:\\ro }; $n = (G).Count; node x.js $n",
+]);
+
 test("find of Unix in PowerShell", () => {
   for (const c of ["find . -name '*.key'", "find input -iname '*.ppt' -o -iname '*.key'", "find . -type f -not -path './.*'"]) assert.equal(secret(c, "PowerShell"), null, c);
 });

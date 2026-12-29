@@ -64,8 +64,9 @@ function expandEntry(word, scope) {
   // Also inside $( ): "$($m.Path)"
   const before = word.slice(0, entry.index).replace(/\$\(\s*$/, "");
   const after = word.slice(entry.index + entry[0].length);
+  // The name comes last: the first value decides which program runs.
   const marker = scope.marked?.has(entry[1].toLowerCase()) ? [word] : [];
-  return marker.concat(known.flatMap((v) => expandWord(before + v + (before.length < entry.index ? after.replace(/^\s*\)/, "") : after), scope)));
+  return known.flatMap((v) => expandWord(before + v + (before.length < entry.index ? after.replace(/^\s*\)/, "") : after), scope)).concat(marker);
 }
 
 function expandWord(word, scope) {
