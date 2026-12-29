@@ -1,7 +1,7 @@
 {
   "name": "agent-guards",
   "displayName": "Organics Agent Guards",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Seven small hooks for Claude Code: protect network drives and secret files, review foreign code before it is installed, limit desktop control, spot outdated repositories, keep typographic dashes out.",
   "author": { "name": "organicspline", "url": "https://github.com/organicspline" },
   "homepage": "https://github.com/organicspline/organics-agent-guards",

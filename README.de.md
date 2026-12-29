@@ -1,4 +1,4 @@
-<!-- README.md 47d7104f77d5 -->
+<!-- README.md cc974959eb93 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -114,7 +114,7 @@ Ist die Einstellungsdatei kaputt und nennt sie diesen Guard, fragt dich jeder Au
 
 ### secret-files
 
-**Stoppt:** das Lesen von `.env` und `.env.*`, privaten Schlüsseln (`.key`, `.pem`, `.p12`, `id_rsa` und Ähnliche), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` und den Anmeldungen von AWS, Docker, kubectl, GitHub und npm in deinem Benutzerordner, mit den Dateiwerkzeugen oder mit Befehlen wie `cat`, `grep`, `git show` oder `python -c`. Auch das Hochladen mit `curl`, `scp`, `rsync` und Ähnlichem.
+**Stoppt:** das Lesen von `.env` und `.env.*`, privaten Schlüsseln (`.key`, `.pem`, `.p12`, `id_rsa` und Ähnliche), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` und den Anmeldungen von AWS, Docker, kubectl, GitHub und npm in deinem Benutzerordner, mit den Dateiwerkzeugen oder mit Befehlen wie `cat`, `Get-Content`, `grep`, `findstr`, `git show` oder `python -c`. Auch das Hochladen mit `curl`, `scp`, `rsync` und Ähnlichem.
 
 **Lässt durch:** so eine Datei zu benutzen, ohne sie zu zeigen, zum Beispiel `source .env`, `node --env-file=.env`, `ssh -i key`, eine Zeile anzuhängen, `grep -q '^NAME=' .env` und nur die Namen aufzulisten mit `grep -o '^[A-Z_]*=' .env`. Beispieldateien wie `.env.example` und öffentliche Schlüssel gehen auch.
 
@@ -135,7 +135,7 @@ Review it before it lands on this machine.
    also inside a longer line: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
-**Stoppt:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, Installationen nach Namen mit pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem und go, Paket-Starter wie `npx`, `uvx` und `pnpm dlx`, `claude plugin install`, `claude mcp add` und Downloads, die direkt in einen Interpreter gehen. Er sieht auch in `bash -c "..."`, `$(...)`, Subshells und Heredocs nach, die eine Shell füttern.
+**Stoppt:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, Installationen nach Namen mit pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem und go, Paket-Starter wie `npx`, `uvx` und `pnpm dlx`, `claude plugin install`, `claude mcp add` und Downloads, die direkt in einen Interpreter gehen. Er sieht auch in `bash -c "..."`, `cmd /c`, `Start-Process`, `$(...)`, Subshells, PowerShell-Blöcken und Heredocs nach, die eine Shell füttern.
 
 **Lässt durch:** `npm install` und `pip install -r requirements.txt` für das, was dein Projekt schon angibt, lokale Pfade, `npx` für Werkzeuge deines eigenen Projekts und Befehle, die nur als Text vorkommen, etwa in einer Commit-Nachricht.
 
@@ -207,7 +207,8 @@ Einstellungen in einem Projektordner werden absichtlich ignoriert. Sonst könnte
 Der Guard liest den Aufruf des Agenten. Was passiert, nachdem ein Programm gestartet ist, sieht er nicht. Auf diesen Wegen kommt man deshalb weiter an einen geschützten Ort:
 
 - **Programme, die von selbst Dateien öffnen:** eine Datei aus Blender, After Effects oder Office mit Verknüpfungen zum Server, ein Skript, in dem der Pfad steht, ein Build-Werkzeug mit einer Konfigurationsdatei, ein MCP-Server, der im Aufruf keinen Pfad bekommt.
-- **Zusammengesetzte Pfade:** Texte, die in einem Skript verbunden oder kodiert werden, ein Pfad, der aus einer Datei gelesen wird.
+- **Zusammengesetzte Pfade:** Texte, die in einem Skript verbunden oder kodiert werden, `Join-Path` mit einer Variablen, ein Pfad, der aus einer Datei gelesen wird.
+- **Ordner, die von einer Bedingung abhängen:** Wechseln mehrere Zweige eines `if` in verschiedene Ordner, zählt der letzte.
 - **Andere Wege zu denselben Daten:** ein anderer Laufwerksbuchstabe, Einhängepunkt, Rechnername oder eine IP-Adresse, die du nicht eingetragen hast (ein Kurzname wie `nas`, wenn du `nas.example.lan` eingetragen hast), kurze 8.3-Namen, `ssh`, `ftp://` oder `rsync://` auf den Server, ein Platzhalter, der durch eine Verknüpfung läuft, Suchindizes wie Spotlight.
 - **Nur Namen:** `echo R:/ordner/*` kann weiterhin Dateinamen auflisten.
 - **Was vorher eingerichtet wurde:** Aliase der Shell, Funktionen in deinem Profil, ein Programm, das schon läuft.
@@ -218,7 +219,7 @@ Was wirklich schützt: Zugriffsrechte auf dem Server, ein eigenes Konto für den
 
 - **secret-files:** eine rekursive Suche wie `grep -r` über einen Ordner, in dem auch so eine Datei liegt, die Datei erst kopieren und dann die Kopie lesen, Archive, `printenv`, Editoren, Befehle innerhalb von `su -c` oder eines Containers, Variablen, die schon geladen sind, Programme, die ihre Einstellungen ausgeben, und MCP-Werkzeuge. Das Ändern von `.env` über einen Shell-Befehl wird nicht gestoppt. Er kennt nur übliche Namen, trag deine eigenen unter `files` ein.
 - **work-copies:** gewöhnliche Kopien und Klone, Ziele, die nur aus einer Variable bestehen, und Arbeitskopien, die Claude Code selbst anlegt.
-- **untrusted-code:** einen Download, der erst gespeichert und später gestartet wird, Befehle in Variablen, Aliasen, Skripten und `xargs`, Text, den `echo` oder ein anderes Programm per Pipe in eine Shell gibt, `case` in einem `$(...)` in Anführungszeichen, Paketmanager des Systems (brew, apt, winget), Docker-Images, Editor-Erweiterungen, `git pull` und was eine Abhängigkeit deines eigenen Projekts tut. Im Modus `review` kann der Agent die Markierung ohne Prüfung setzen.
+- **untrusted-code:** einen Download, der erst gespeichert und später gestartet wird, Befehle in Variablen, Aliasen, Skripten und `xargs`, Text, den `echo` oder ein anderes Programm per Pipe in eine Shell gibt, `case` in einem `$(...)` in Anführungszeichen, Paketmanager des Systems (brew, apt, winget), `Install-Module` in PowerShell, Docker-Images, Editor-Erweiterungen, `git pull` und was eine Abhängigkeit deines eigenen Projekts tut. Im Modus `review` kann der Agent die Markierung ohne Prüfung setzen.
 - **desktop-control:** Klicken und Tippen in ein Terminal, das schon offen ist. Schließ Terminals und bleib am Bildschirm. Andere Server zur Desktop-Steuerung sind nicht abgedeckt.
 - **plain-dash:** Text, der über Shell-Befehle geschrieben wird, und die Chat-Antworten des Agenten.
 - **repo-freshness:** Änderungen, die während einer Sitzung auf dem Remote ankommen.

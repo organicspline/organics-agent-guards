@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1 (unreleased)
+
+Closes gaps on Windows. **Update if you use PowerShell or cmd:** with 0.2.0, some everyday spellings got past the guards, among them deleting a file in a `read-only` place.
+
+- PowerShell: assignments in all common spellings (`$d='X:\'`, `[string]$d = ...`, `$d += ...`, `Set-Variable`), `cd` and variables inside `{ ... }`, and commands behind `$result =` are followed, by every guard.
+- `untrusted-code` looks into PowerShell blocks, `cmd /c` and `Start-Process`.
+- `secret-files` knows `findstr`, `switch -File`, `fc` and `certutil`.
+- `protected-places` knows `/proc/cygdrive/x`.
+- Fewer false alarms: a folder that is named like a protected drive (`C:/x`), `cmd /c type` and reading inside `if`, `try` and `foreach` in a `read-only` place.
+
 ## 0.2.0 (2026-12-28)
 
 Three new guards. Two of them do nothing until you set them up, `secret-files` is on right after the update.

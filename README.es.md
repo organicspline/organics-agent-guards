@@ -1,4 +1,4 @@
-<!-- README.md 47d7104f77d5 -->
+<!-- README.md cc974959eb93 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -114,7 +114,7 @@ Si el archivo de configuración está dañado y nombra este guard, cada llamada 
 
 ### secret-files
 
-**Detiene:** leer `.env` y `.env.*`, claves privadas (`.key`, `.pem`, `.p12`, `id_rsa` y similares), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` y las credenciales de AWS, Docker, kubectl, GitHub y npm de tu carpeta personal, con las herramientas de archivos o con comandos como `cat`, `grep`, `git show` o `python -c`. También subirlos con `curl`, `scp`, `rsync` y similares.
+**Detiene:** leer `.env` y `.env.*`, claves privadas (`.key`, `.pem`, `.p12`, `id_rsa` y similares), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` y las credenciales de AWS, Docker, kubectl, GitHub y npm de tu carpeta personal, con las herramientas de archivos o con comandos como `cat`, `Get-Content`, `grep`, `findstr`, `git show` o `python -c`. También subirlos con `curl`, `scp`, `rsync` y similares.
 
 **Deja pasar:** usar un archivo así sin mostrarlo, por ejemplo `source .env`, `node --env-file=.env`, `ssh -i key`, añadir una línea, `grep -q '^NAME=' .env` y listar solo los nombres con `grep -o '^[A-Z_]*=' .env`. Los archivos de ejemplo como `.env.example` y las claves públicas también pasan.
 
@@ -135,7 +135,7 @@ Review it before it lands on this machine.
    also inside a longer line: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
-**Detiene:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, instalaciones por nombre con pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem y go, ejecutores de paquetes como `npx`, `uvx` y `pnpm dlx`, `claude plugin install`, `claude mcp add` y descargas que van directamente a un intérprete. También mira dentro de `bash -c "..."`, `$(...)`, subshells y heredocs que alimentan una shell.
+**Detiene:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, instalaciones por nombre con pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem y go, ejecutores de paquetes como `npx`, `uvx` y `pnpm dlx`, `claude plugin install`, `claude mcp add` y descargas que van directamente a un intérprete. También mira dentro de `bash -c "..."`, `cmd /c`, `Start-Process`, `$(...)`, subshells, bloques de PowerShell y heredocs que alimentan una shell.
 
 **Deja pasar:** `npm install` y `pip install -r requirements.txt` para lo que tu proyecto ya declara, rutas locales, `npx` para herramientas de tu propio proyecto y comandos que solo aparecen como texto, por ejemplo en un mensaje de commit.
 
@@ -207,7 +207,8 @@ Los ajustes dentro de una carpeta de proyecto se ignoran a propósito. De lo con
 Lee la llamada del agente. No puede ver lo que ocurre después de que un programa se inicie. Por eso estas vías siguen llegando a un lugar protegido:
 
 - **Programas que abren archivos por su cuenta:** un archivo de Blender, After Effects u Office con enlaces al servidor, un script que lleva la ruta dentro, una herramienta de compilación con un archivo de configuración, un servidor MCP que no recibe ninguna ruta en la llamada.
-- **Rutas compuestas:** textos unidos o codificados dentro de un script, una ruta leída de un archivo.
+- **Rutas compuestas:** textos unidos o codificados dentro de un script, `Join-Path` con una variable, una ruta leída de un archivo.
+- **Carpetas que dependen de una condición:** si varias ramas de un `if` cambian a carpetas distintas, cuenta la última.
 - **Otros caminos a los mismos datos:** otra letra de unidad, punto de montaje, nombre de equipo o dirección IP que no indicaste (un nombre corto como `nas` si indicaste `nas.example.lan`), nombres cortos 8.3, `ssh`, `ftp://` o `rsync://` al servidor, un comodín que pasa por un enlace, índices de búsqueda como Spotlight.
 - **Solo nombres:** `echo R:/carpeta/*` todavía puede listar nombres de archivos.
 - **Lo que se configuró antes:** alias de la shell, funciones de tu perfil, un programa que ya está en marcha.
@@ -218,7 +219,7 @@ Lo que protege de verdad: los permisos de acceso en el servidor, una cuenta prop
 
 - **secret-files:** una búsqueda recursiva como `grep -r` en una carpeta que también contiene un archivo así, copiar primero el archivo y leer la copia, archivos comprimidos, `printenv`, editores, comandos dentro de `su -c` o de un contenedor, variables que ya estaban cargadas, programas que muestran sus ajustes y herramientas MCP. No se detiene la edición de `.env` con un comando de shell. Solo conoce los nombres habituales, añade los tuyos en `files`.
 - **work-copies:** copias y clones normales, destinos que son solo una variable, y copias de trabajo que Claude Code crea por sí mismo.
-- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, gestores de paquetes del sistema (brew, apt, winget), imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
+- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, gestores de paquetes del sistema (brew, apt, winget), `Install-Module` en PowerShell, imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
 - **desktop-control:** hacer clic y escribir en una terminal que ya está abierta. Cierra las terminales y quédate ante la pantalla. Otros servidores de control del escritorio no están cubiertos.
 - **plain-dash:** el texto escrito mediante comandos de shell y las respuestas del agente en el chat.
 - **repo-freshness:** los cambios que llegan al remoto durante una sesión.
