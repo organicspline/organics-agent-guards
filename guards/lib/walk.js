@@ -7,7 +7,7 @@ const os = require("os");
 const { parse } = require("./shell");
 const { tooLong } = require("./io");
 const { MAX_MS, startClock, checkClock } = require("./clock");
-const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell } = require("./command");
+const { ASSIGNMENT, SHELL, POWERSHELL, baseName, unwrap, programOf, nativePath, withSubshell, cmdText, START, startText, items, powershellAssignment, powershellWords } = require("./command");
 
 const MAX_DEPTH = 5;
 const MAX_WORDS = 200;
@@ -45,6 +45,8 @@ function expand(word, scope) {
     const value = ENVIRONMENT.get(name.toLowerCase());
     return value === undefined ? null : [value];
   };
+  // $script:name, $($name)
+  if (scope.powershell) word = word.replace(/\$\(\s*\$(?:\{([^{}]+)\}|((?:\w+:)?\w+))\s*\)/g, "$${$1$2}").replace(/\$(\{?)(?:script|global|local|private|using|variable):/gi, "$$$1");
   if (!/[$%~{(]/.test(word)) return [word];
   const above = () => scope.cwd.replace(/[\\/][^\\/]*[\\/]?$/, "") || "/";
   const start = word
@@ -91,21 +93,62 @@ function walk(source, { cwd, powershell = false }, visit) {
 
 const copy = (scope, changes) => ({ ...scope, variables: Object.assign(Object.create(null), scope.variables), ...changes });
 
-function pipelines(list, outer, visit) {
-  const scope = copy(outer);
+const pipelines = (list, outer, visit) => pipelinesIn(list, copy(outer), visit, outer.texts);
+
+/** The same without a copy: `cd` and variables stay for what follows. */
+function pipelinesIn(list, scope, visit, before) {
+  // Parentheses in PowerShell open no shell of their own.
+  const inside = (inner, received) => (scope.powershell ? pipelinesIn(inner, scope, visit, received) : pipelines(inner, copy(scope, { texts: received }), visit));
   for (const pipeline of list) {
-    let texts = scope.texts;
+    let texts = before;
     for (const [index, command] of pipeline.entries()) {
       const received = [...texts, ...command.texts];
       const hit =
-        first(command.substitutions, (inner) => pipelines(inner, copy(scope, { texts: [] }), visit)) ||
-        pipelines(command.subshell, copy(scope, { texts: received }), visit) ||
-        single(command, { pipeline, index, received }, scope, visit);
+        first(command.substitutions, (inner) => inside(inner, [])) ||
+        inside(command.subshell, received) ||
+        single(command, { pipeline, index, received }, scope, visit) ||
+        blocksOf(command, received, scope, visit);
       if (hit) return hit;
       texts = [...texts, ...withSubshell(command).flatMap((c) => [...c.texts, ...echoed(c, scope)])];
     }
   }
   return null;
+}
+
+/** These run their block in place. Others may define a function or start a job, so nothing stays behind. */
+const RUNS_BLOCK = /^(if|elseif|else|while|until|do|for|foreach|switch|try|catch|finally|begin|process|end|%|foreach-object|\?|where|where-object|measure-command|\.)$/i;
+
+/** The blocks of a PowerShell command. Nobody knows which one runs, so a variable keeps its values from before and from each block. */
+function blocksOf(command, received, scope, visit) {
+  const words = powershellAssignment(command.words)?.values ?? command.words;
+  const stays = !words.length || RUNS_BLOCK.test(words[0]);
+  for (const block of command.blocks) {
+    const known = scope.variables;
+    const own = stays ? Object.assign(scope, { variables: Object.assign(Object.create(null), known) }) : copy(scope);
+    const hit = pipelinesIn(block, own, visit, received);
+    if (hit) return hit;
+    if (!stays) continue;
+    for (const [name, values] of Object.entries(known)) {
+      if (scope.variables[name] !== values) assign(scope, name, [...new Set([...values, ...scope.variables[name]])].slice(0, MAX_WORDS));
+    }
+  }
+  return null;
+}
+
+/** All values that the right side of a PowerShell assignment can have. */
+function valuesOf(words, scope) {
+  const each = (w) => [...new Set(/^@?\(|,/.test(w) ? [w, ...items(w)] : [w])].flatMap((v) => expand(v, scope));
+  if (!words.includes("+")) return words.length ? words.flatMap(each) : [""];
+  return combine(words.filter((w) => w !== "+").map(each));
+}
+const combine = (lists) => lists.reduce((all, next) => all.flatMap((a) => next.map((b) => a + b)).slice(0, MAX_WORDS));
+
+/** Set-Variable name value, also with -Name and -Value. */
+function setVariable(args) {
+  const named = (option) => args[args.findIndex((a) => option.test(a)) + 1 || Infinity];
+  const free = args.filter((a, i) => !a.startsWith("-") && !/^-(name|value|scope|option|description|visibility)$/i.test(args[i - 1] ?? ""));
+  const name = named(/^-name$/i) ?? free.shift();
+  return [name, named(/^-value$/i) ?? free.shift()];
 }
 
 /** What echo and printf write into the pipe. */
@@ -123,28 +166,31 @@ function first(list, find) {
 }
 
 function single(command, { pipeline, index, received }, scope, visit) {
-  const { words, assignments } = unwrap(command.words);
+  const own = scope.powershell ? powershellWords(command, index) : command.words;
+  if (!own.length && command.words.length) return null;
+  const { words, assignments } = unwrap(own);
   const expandAll = (list) => list.flatMap((w) => expand(w, scope));
   // In a loop header or a PowerShell assignment the words are the values of a variable.
   const loop = /^(for|foreach|select)$/.test(words[0]) && words[2] === "in" ? [words[1], words.slice(3)] : null;
-  const powershellValue = scope.powershell && /^\$(?!env:)\w+$/i.test(words[0]) && words[1] === "=" ? [words[0].slice(1), words.slice(2)] : null;
-  const values = loop || powershellValue;
+  const header = scope.powershell && /^\$\w+$/.test(words[0]) && /^in$/i.test(words[1]) ? { names: [words[0].slice(1)], values: words.slice(2) } : null;
+  const assigned = header || (scope.powershell && powershellAssignment(words));
+  const values = loop || (assigned && [null, assigned.values]);
   const starts = (!values && expand(words[0] || "", scope)[0]) || "";
   const name = baseName(starts);
   const args = values ? expandAll(values[1]) : expandAll(words.slice(1));
   const declared = DECLARE.test(name) ? args.filter((w) => ASSIGNMENT.test(w)) : [];
 
-  const cmd = name === "cmd" ? args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a)) : -1;
-  const program = SHELL.test(name) ? programOf(name, args) : cmd !== -1 ? { text: args.slice(cmd + 1).join(" ") } : null;
+  const cmd = name === "cmd" ? cmdText(args) : null;
+  const program = SHELL.test(name) ? programOf(name, args) : START.test(name) ? { text: startText(args) } : cmd;
   // cmd has no \ as escape either.
-  const innerPower = POWERSHELL.test(name) || name === "cmd";
+  const innerPower = POWERSHELL.test(name) || name === "cmd" || START.test(name);
   const lists = command.arrays.map(({ name: list, words: items, append }) => ({ list, append, items: expandAll(items) }));
   const inside = scope.depth < MAX_DEPTH;
   const text = inside && program?.text ? program.text : null;
   const hit = visit({
     name,
     program: starts,
-    args: text === null ? args : args.filter((a) => a !== text && !(/^(eval|iex|invoke-expression)$/.test(name) || POWERSHELL.test(name))),
+    args: text === null ? args : cmd ? args.slice(0, cmd.at + 1) : args.filter((a) => a !== text && !(/^(eval|iex|invoke-expression)$/.test(name) || POWERSHELL.test(name))),
     raw: words,
     assignments: [...expandAll(assignments), ...lists.flatMap(({ items }) => items)],
     isValue: !!values || !name || declared.length > 0,
@@ -160,7 +206,20 @@ function single(command, { pipeline, index, received }, scope, visit) {
   });
   if (hit) return hit;
 
-  if (values) assign(scope, values[0], args);
+  if (loop) assign(scope, loop[0], args);
+  if (assigned) {
+    const found = valuesOf(assigned.values, scope);
+    for (const target of assigned.names) {
+      const old = assigned.append ? scope.variables[target.toLowerCase()] ?? [] : [];
+      assign(scope, target, old.length ? [...new Set([...combine([old, found]), ...found])].slice(0, MAX_WORDS) : found);
+    }
+    // $result = Remove-Item ... also runs the command
+    if (/^[a-z?%][\w.-]*$/i.test(assigned.values[0])) return single({ ...command, words: assigned.values }, { pipeline, index, received }, scope, visit);
+  }
+  if (scope.powershell && /^(set-variable|sv|new-variable|nv|set)$/.test(name) && !declared.length) {
+    const [target, value] = setVariable(args);
+    if (target && value !== undefined) assign(scope, target, [value]);
+  }
   if (!name) for (const w of assignments) assign(scope, w.slice(0, w.indexOf("=")), expand(w.slice(w.indexOf("=") + 1), scope));
   for (const { list, items, append } of lists) assign(scope, list, [...((append && scope.variables[list.toLowerCase()]) || []), ...items]);
   for (const w of declared) assign(scope, w.slice(0, w.indexOf("=")), [w.slice(w.indexOf("=") + 1)]);

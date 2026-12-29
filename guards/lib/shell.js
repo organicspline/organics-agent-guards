@@ -22,6 +22,8 @@ const newCommand = () => ({
   redirects: [],
   /** NAME=(a b) as { name, words, append }. */
   arrays: [],
+  /** One list of pipelines for each { ... } in PowerShell. */
+  blocks: [],
 });
 
 /** The text in $'...', where \n and \x41 are escapes. */
@@ -38,6 +40,11 @@ const isEmpty = (command) => Object.values(command).every((list) => !list.length
 
 /** How deep $(( is read both as arithmetic and as a command. Every level doubles the work. */
 const MAX_READINGS = 2;
+
+/** Words of PowerShell that can stand directly in front of {, also behind another block: } else{ */
+const BEFORE_BLOCK = /^(else|elseif|catch|finally|while|until|begin|process|end)$/i;
+/** A filter is judged by the text of its block. */
+const FILTER = /^(\?|where(-object)?)$/i;
 
 const dropHereStrings = (source) => source.replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n\1@/g, "''");
 
@@ -180,6 +187,22 @@ function reader(source, powershell, level = 0) {
       command.substitutions.push(commands(")"));
       add(source.slice(start, i));
     };
+    /** { ... } in PowerShell. @{ ... }, ${name} and stash@{0} are no blocks. Returns false for them and when it is only a character. */
+    const block = () => {
+      const first = !command.words.length;
+      if (word !== null && !/[)\]]$/.test(word) && !(first ? /^([\w-]+|%|\?)$/ : BEFORE_BLOCK).test(word)) return false;
+      endWord();
+      const start = i++;
+      command.blocks.push(commands("}"));
+      if (FILTER.test(command.words[0])) command.words.push(source.slice(start, i));
+      return true;
+    };
+    /** The entries of a hashtable are data, except for the substitutions in them. */
+    const hashtable = () => {
+      const start = i++;
+      command.substitutions.push(...commands("}").flat().flatMap((inner) => inner.substitutions));
+      add(source.slice(start, i));
+    };
     const redirection = () => {
       const [operator] = match(/&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>]/y);
       const descriptor = /^\d+$/.test(word) ? word : null;
@@ -224,7 +247,17 @@ function reader(source, powershell, level = 0) {
         if (operator === "\n") readBodies();
       } else if (/[<>]/.test(c) && next === "(" && !powershell) nested(2);
       else if (/[<>&]/.test(c)) redirection();
-      else if (c === "(" && powershell && command.words.length) nested(1);
+      else if (c === "(" && powershell && (command.words.length || word !== null)) {
+        if (!command.words.length && /^([\w-]+|%|\?)$/.test(word)) endWord(); // if(...), but not $x.Name(...)
+        nested(1);
+      } else if (c === "{" && powershell && /(^|[=,(;])@$/.test(word)) hashtable();
+      else if (c === "{" && powershell && word?.endsWith("$")) add(match(/\{[^{}]*\}?/y)[0]);
+      else if (c === "{" && powershell && block()) continue;
+      else if (c === "{" && powershell) add(match(/\{[^{}\s]*\}|\{/y)[0]);
+      else if (c === "}" && close === "}") {
+        i++;
+        break;
+      }
       else if (c === "(" && !powershell && /^\w+\+?=$/.test(word)) {
         // An array is data, except for the substitutions in it.
         i++;

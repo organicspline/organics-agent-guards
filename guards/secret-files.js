@@ -97,8 +97,10 @@ function secretIn(word, cwd, options, literal = false) {
 const PRINTERS = /^(cat|bat|batcat|tac|nl|head|tail|less|more|most|cut|sort|uniq|strings|xxd|od|hexdump|hd|base64|base32|paste|column|fold|rev|pr|fmt|expand|tr|diff|sdiff|comm|join|dd|tee|get-content|gc|format-hex|select-string|sls|import-csv|gron|pygmentize|batcat)$/;
 const prints = ({ name, powershell }) => PRINTERS.test(name) || (powershell && name === "type");
 /** The first operand is a pattern or a script, not a file. */
-const SEARCHERS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack|sed|awk|gawk|mawk|jq|yq|perl|select-string|sls)$/;
+const SEARCHERS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack|sed|awk|gawk|mawk|jq|yq|perl|select-string|sls|findstr)$/;
 const GREPS = /^(grep|egrep|fgrep|zgrep|rg|ag|ack)$/;
+/** An option of findstr: /i, //i in Git Bash, /c:"text" */
+const FINDSTR_OPTION = /^(?:\/{1,2}|-)([a-z]+)(?::(.*))?$/is;
 const VALUES = {
   ...SEARCH_VALUES,
   awk: ["-F", "-v", "-f"],
@@ -112,6 +114,7 @@ const valuesOf = (name) => VALUES[name] || (/grep$/.test(name) ? VALUES.grep : /
 const SCRIPT_OPTION = /^(-e|-f|--regexp(=.*)?|--file(=.*)?|--expression(=.*)?|-e.+)$/;
 /** A search that names files or counts, without showing lines. In rg -L means something else. */
 const isQuiet = (name, args) =>
+  (name === "findstr" && args.some((a) => /m/i.test(FINDSTR_OPTION.exec(a)?.[2] === undefined ? FINDSTR_OPTION.exec(a)?.[1] : ""))) ||
   GREPS.test(name) &&
   args.some((a) => (name === "rg" ? /^-[a-zA-Z]*[qcl][a-zA-Z]*$/ : /^-[a-zA-Z]*[qclL][a-zA-Z]*$/).test(a) || /^--(quiet|silent|count|files|files-with-matches|files-without-match|count-matches)$/.test(a));
 const PREFIX = /^(xargs|parallel|stdbuf|busybox|builtin|setsid|caffeinate|ionice|unbuffer)$/;
@@ -227,6 +230,12 @@ function filesOf(name, args, piped, cwd) {
     const free = args.filter((a, i) => !a.startsWith("-") && !isPath(args[i - 1]) && !isPattern(args[i - 1]));
     return [...args.filter((a, i) => isPath(args[i - 1])), ...(args.some(isPattern) ? free : free.slice(1))];
   }
+  if (name === "findstr") {
+    const options = args.map((a) => FINDSTR_OPTION.exec(a)).filter(Boolean);
+    const free = args.filter((a) => !FINDSTR_OPTION.test(a));
+    const lists = options.filter(([, option]) => /^[fg]$/i.test(option)).map(([, , file]) => file);
+    return [...(options.some(([, option, value]) => /^[cg]$/i.test(option) && value !== undefined) ? free : free.slice(1)), ...lists];
+  }
   // jq --arg name value holds no file, --rawfile name file does.
   const jqValue = (i, option) => name === "jq" && (option.test(args[i - 1] ?? "") || option.test(args[i - 2] ?? ""));
   // In ag and ack the number after -A, -B and -C may be missing.
@@ -273,6 +282,13 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
   if (PRINTERS.test(name) || (SEARCHERS.test(name) && name !== "perl")) {
     const hit = fromSubstitution(args, cwd, options);
     if (hit) return hit;
+  }
+  if (name === "switch" && visited.powershell) return find(args.filter((a, i) => /^-f(i(le?)?)?$/i.test(args[i - 1] ?? "")));
+  // In bash fc is the list of earlier commands.
+  if (name === "fc" && (visited.powershell || /\.exe$/i.test(visited.program))) return find(args.filter((a) => !/^\/{1,2}\w+$/.test(a)));
+  if (name === "certutil") {
+    const verbs = args.filter((a) => /^[-/]{1,2}[a-z]+$/i.test(a)).map((a) => a.replace(/^[-/]+/, "").toLowerCase());
+    return !verbs.length || verbs.some((v) => /^(dump|dumppfx|asn|encode|encodehex)$/.test(v)) ? find(args) : null;
   }
   if (name === "openssl") {
     const input = args[args.indexOf("-in") + 1];

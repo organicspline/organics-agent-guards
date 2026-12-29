@@ -21,7 +21,7 @@ const READERS = new Map(
     "grep egrep fgrep md5 md5sum sha1sum sha224sum sha256sum sha384sum sha512sum shasum cksum b2sum jq test [ [[": /^$/,
     "realpath readlink basename dirname pwd echo printf true false cd pushd popd chdir": /^$/,
     "get-childitem gci get-content gc type get-item gi test-path select-string sls get-filehash get-acl resolve-path measure-object": /^$/,
-    "set-location sl push-location pop-location write-output write-host": /^$/,
+    "set-location sl push-location pop-location write-output write-host findstr switch": /^$/,
     "less more": /^-\w*[oO]|^--log-file|^\+/i,
     "bat batcat": /^--pager/,
     "zcat gzcat import-csv get-itemproperty split-path": /^$/,
@@ -233,7 +233,7 @@ function pipesOn(place, visited, seen) {
   const { pipeline, index, name, args, command, cwd } = visited;
   // ( ... ) | rm, { ...; } | rm and for ...; done | rm: the names come from the commands before.
   if (seen.pipeline !== pipeline) Object.assign(seen, { pipeline, from: seen.any && /^(\}|done)$/.test(pipeline[0].words[0]) ? 0 : -1 });
-  if (seen.from < 0 && command.subshell.length && withSubshell(command).some((c) => c.words.some((w) => locate(w, place, cwd) === "inside"))) seen.from = index;
+  if (seen.from < 0 && (command.subshell.length || command.blocks.length) && withSubshell(command).some((c) => c.words.some((w) => locate(w, place, cwd) === "inside"))) seen.from = index;
   if (seen.from >= 0 && index > seen.from && name) {
     const fine = READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a)));
     if (!fine) return "may change it";

@@ -87,6 +87,85 @@ function programOf(name, args) {
 const nativePath = (p, platform = process.platform) => (platform === "win32" ? p.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : p);
 
 /** A command and everything in its subshell: all of it writes into the same pipe. */
-const withSubshell = (command) => [command, ...command.subshell.flat().flatMap(withSubshell)];
+const withSubshell = (command) => [command, ...[...command.subshell, ...command.blocks.flat()].flat().flatMap(withSubshell)];
 
-module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell };
+const inQuotes = (word) => (/\s/.test(word) && !word.includes('"') ? `"${word}"` : word);
+
+/** What `cmd /c ...` runs: { at, text }, where `at` is the place of /c. null when it runs nothing. */
+function cmdText(args) {
+  const at = args.findIndex((a) => /^\/{1,2}[ckr]$/i.test(a));
+  if (at === -1) return null;
+  const [first = "", ...rest] = args.slice(at + 1);
+  return { at, text: [first, ...rest.map(inQuotes)].join(" ") };
+}
+
+const START = /^(start-process|saps|start)$/;
+const START_SWITCH = /^(wait|nonewwindow|passthru|loaduserprofile|usenewenvironment|confirm|whatif)$/;
+const START_VALUE = /^(workingdirectory|windowstyle|verb|credential|environment|redirectstandard\w+)$/;
+const unquote = (text) => text.trim().replace(/^(['"])(.*)\1$/s, "$2");
+/** 'a','b' and @('a', 'b') as single texts. */
+const items = (word) => word.replace(/^@?\(([^()]*)\)$/s, "$1").split(",").map(unquote).filter(Boolean);
+
+/** The command that Start-Process, or `start` of cmd, runs in another process. null when none is named. */
+function startText(args) {
+  let program = null;
+  const rest = [];
+  let next = null;
+  for (const [i, word] of args.entries()) {
+    const option = next ? null : /^-([a-z]+)$/i.exec(word)?.[1].toLowerCase();
+    if (option && "filepath".startsWith(option)) next = "program";
+    else if (option && ("argumentlist".startsWith(option) || option === "args")) next = "rest";
+    else if (option && START_VALUE.test(option)) next = "skip";
+    else if (option && START_SWITCH.test(option)) continue;
+    else if (!next && program === null && /^\/{1,2}[a-z]+$/i.test(word)) next = /^\/+d$/i.test(word) ? "skip" : null;
+    else {
+      // start "My title" program
+      const isTitle = !next && program === null && (!word || (/^[^\\/]*\s[^\\/]*$/.test(word) && i < args.length - 1));
+      if (next === "program" || (!next && program === null)) program = isTitle ? null : unquote(word);
+      else if (next !== "skip") rest.push(...items(word));
+      if (!word.endsWith(",")) next = null;
+    }
+  }
+  return program && [inQuotes(program), ...rest].join(" ");
+}
+
+const TYPES = /^(?:\[[\w.,[\]]+\])+/;
+const TARGET = /^\$(?:\{([^{}]+)\}|((?:\w+:)?\w+))/;
+
+/**
+ * Reads an assignment in PowerShell: $a='x', [string]$a = 'x', $script:a += 'x', $a,$b = 1,2, $a=$b='x'.
+ * Returns { names, append, values }, where `values` are the words on the right side, or null.
+ */
+function powershellAssignment(words) {
+  const names = [];
+  let i = 0;
+  let word = words[0] ?? "";
+  for (;;) {
+    word = word.replace(TYPES, "") || words[++i];
+    const found = TARGET.exec(word ?? "");
+    if (!found) return null;
+    names.push((found[1] ?? found[2]).replace(/^\w+:/, ""));
+    word = word.slice(found[0].length) || words[++i] || "";
+    if (word[0] !== ",") break;
+    word = word.slice(1) || words[++i] || "";
+  }
+  const operator = /^(\+|-|\*|\/|%|\?\?)?=(?!=)/.exec(word);
+  if (!operator) return null;
+  const values = [word.slice(operator[0].length), ...words.slice(i + 1)].filter((w, at) => at || w);
+  const more = powershellAssignment(values);
+  return { names: [...names, ...(more?.names ?? [])], append: !!operator[1] || !!more?.append, values: more ? more.values : values };
+}
+
+const CONTROL = /^(if|elseif|else|while|until|do|for|foreach|switch|try|catch|finally|begin|process|end|trap|function|filter|class|enum)$/i;
+/**
+ * The words of a PowerShell command without `param(...)`. Empty for a statement such as `if (...) { ... }`:
+ * its condition and its blocks are read separately. In a pipeline `foreach` is a cmdlet.
+ */
+function powershellWords(command, index) {
+  const words = /^param$/i.test(command.words[0]) ? command.words.slice(2) : command.words;
+  if (index || !CONTROL.test(words[0])) return words;
+  if (/^switch$/i.test(words[0])) return words.filter((w) => !w.startsWith("("));
+  return command.blocks.length || /^(function|filter|class|enum)$/i.test(words[0]) || words.slice(1).every((w) => w.startsWith("(")) ? [] : words;
+}
+
+module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, cmdText, START, startText, items, powershellAssignment, powershellWords };

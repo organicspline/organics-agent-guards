@@ -12,7 +12,7 @@ const path = require("path");
 const { runGuard } = require("./lib/io");
 const { startClock } = require("./lib/clock");
 const { parse } = require("./lib/shell");
-const { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell } = require("./lib/command");
+const { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, cmdText, START, startText, powershellAssignment, powershellWords } = require("./lib/command");
 
 const MARKER = "AGENT_GUARDS_REVIEWED";
 const DOWNLOADER = /^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/;
@@ -183,8 +183,12 @@ function foreignInPipelines(pipelines, outer) {
         if (hit) return hit;
       }
       const received = { ...input, texts: [...input.texts, ...command.texts] };
-      const hit = foreignInPipelines(command.subshell, { ...scope, input: reviewed ? NO_INPUT : received }) || (!reviewed && foreignInCommand(command, scope, received));
+      const hit = foreignInPipelines(command.subshell, { ...scope, input: reviewed ? NO_INPUT : received }) || (!reviewed && foreignInCommand(command, scope, received, pipeline.indexOf(command)));
       if (hit) return hit;
+      for (const block of command.blocks) {
+        const found = foreignInPipelines(block, { ...scope, reviewed, input: reviewed ? NO_INPUT : received });
+        if (found) return found;
+      }
 
       const writers = withSubshell(command);
       input = {
@@ -197,8 +201,9 @@ function foreignInPipelines(pipelines, outer) {
 }
 
 /** Checks one command. A `cd` changes the cwd of the scope. */
-function foreignInCommand(command, scope, input) {
-  const { words } = unwrap(command.words);
+function foreignInCommand(command, scope, input, index) {
+  const own = scope.powershell ? powershellWords(command, index) : command.words;
+  const { words } = unwrap((scope.powershell && powershellAssignment(own)?.values) || own);
   if (!words.length) return null;
   const name = baseName(words[0]);
   const args = words.slice(1);
@@ -213,6 +218,12 @@ function foreignInCommand(command, scope, input) {
   const inside = { ...scope, depth: scope.depth + 1 };
   if (SHELL.test(name) && program.text) {
     const inner = findForeign(program.text, { ...inside, input, powershell: POWERSHELL.test(name) });
+    if (inner) return inner;
+  }
+  // cmd and Start-Process read \ as part of a path, as PowerShell does.
+  const started = name === "cmd" ? cmdText(args)?.text : START.test(name) ? startText(args) : null;
+  if (started) {
+    const inner = findForeign(started, { ...inside, input: NO_INPUT, powershell: true });
     if (inner) return inner;
   }
   // The shell may also stand further back, as in `ssh host bash`.
