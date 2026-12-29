@@ -108,11 +108,13 @@ const programsIn = ({ name, args }) => (INTERPRETER.test(name) || name === "deno
 const find = (word, place, { cwd, powershell }) => (powershell && /^\/{1,2}[a-z]$/i.test(word) && place.forms.every(([root]) => /^[a-z]:$/.test(root)) ? null : locate(word, place, cwd));
 
 const OPERATOR = /^(-[ci]?(eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)|-(join|f|and|or|is|isnot|as)|[+*\/%-])$/i;
-/** Any ( that does not belong to $( ) may call something: $_.Delete(), $_.$name() */
-const CALLS = /(?<!\$)\(/;
+/** A ( right behind something may call it: $_.Delete(), $_.$name(). What stands in other parentheses is judged as a command of its own. */
+const CALLS = /[\w"'\])}.]\s*\(/;
+/** What follows ( ... ): the number of lines in (Get-Content x).Count */
+const PART = /^(\.\w+|\[-?\d+\])+$/;
 /** $_.Name, "$($_.Line): x", $_.Length -gt 5. Not $_.Delete(), $_.Name = 'x' and & $program. */
 const isExpression = ({ called }, words) =>
-  !words.length || (!called.length && (/^[$\d]/.test(words[0]) || /\s/.test(words[0])) && !words.some((w) => CALLS.test(w)) && !/^\$[\w.]+\W?=/.test(words[0]) && (words[1] === undefined || OPERATOR.test(words[1])));
+  !words.length || (words.length === 1 && !called.length && PART.test(words[0])) || (!called.length && (/^([$\d]|\()/.test(words[0]) || /\s/.test(words[0])) && !words.some((w) => CALLS.test(w)) && !/^\$[\w.]+\W?=/.test(words[0]) && (words[1] === undefined || OPERATOR.test(words[1])));
 
 /** ForEach-Object { ... } whose block only reads or shows something. */
 function blocksOnlyRead({ command, name, powershell, index }) {
@@ -126,6 +128,22 @@ function blocksOnlyRead({ command, name, powershell, index }) {
     return READERS.has(program) && onlyReads({ name: program, args: words.slice(1), powershell }, []);
   });
 }
+
+/** $f.IsReadOnly = $true changes the file. */
+function setsProperty({ powershell, raw, valuesOf }, isInside) {
+  const [, holder] = (powershell && /^(\$\{?\w+\}?)(?:\.\w+|\[[^[\]]*\])*\.\w+(?=$|\W?=)/.exec(raw[0] ?? "")) || [];
+  return holder !== undefined && /^[^=]*=(?!=)/.test(raw[0] + (raw[1] ?? "")) && valuesOf(holder).some(isInside);
+}
+
+/** $files | Move-Item: the variable holds files of the place. After Get-Content it holds only text. */
+const CONTENT = /^(get-content|gc|cat|type|import-csv|select-string|sls)$/i;
+function holdsFiles({ powershell, valuesOf }, { words }, isInside) {
+  if (!powershell || words.length !== 1 || !/^\$/.test(words[0])) return false;
+  const values = valuesOf(words[0]);
+  return !CONTENT.test(values[0]) && values.some(isInside);
+}
+/** Takes what a variable holds as text and writes it to a file that is named. */
+const takesText = ({ name, args }) => /^convertfrom-(json|csv)$/.test(name) || (/^(set-content|sc|add-content|ac|out-file|export-csv|epcsv|tee-object)$/.test(name) && args.some((a, i) => /^-(literal|file)?path$/i.test(a) || (i === 0 && !/^[-$]/.test(a))));
 
 /** What a command does with the place: null, or a short text. */
 function touches(place, visited, readOnly) {
@@ -143,6 +161,7 @@ function touches(place, visited, readOnly) {
     if (operator !== "<" && at(target) === "inside") return "writes into it";
     if (operator === "<" && !readOnly && at(target) === "inside") return "reads from it";
   }
+  if (readOnly && setsProperty(visited, (w) => at(w) === "inside")) return "may change it";
   const talks = visited.args.length > 0 && !args.length;
 
   const where = args.map(at);
@@ -259,8 +278,10 @@ function pipesOn(place, visited, seen) {
   if (!seen.has(pipeline)) seen.set(pipeline, { from: seen.any && /^(\}|done)$/.test(pipeline[0].words[0]) ? 0 : -1 });
   const state = seen.get(pipeline);
   if (state.from < 0 && (command.subshell.length || command.blocks.length) && withSubshell(command).some((c) => c.words.some((w) => find(w, place, visited) === "inside"))) state.from = index;
+  const isInside = (w) => find(w, place, visited) === "inside";
+  if (state.from < 0 && index > 0 && !state.held && [...withSubshell(pipeline[0])].some((c) => holdsFiles(visited, c, isInside))) Object.assign(state, { held: true, from: 0 });
   if (state.from >= 0 && index > state.from && name) {
-    const fine = blocksOnlyRead(visited) || (READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a))));
+    const fine = (state.held && takesText(visited)) || blocksOnlyRead(visited) || (READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a))));
     if (!fine) return "may change it";
   }
   if (state.from < 0 && (withoutTalk(visited).some((w) => find(w, place, visited) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) state.from = index;

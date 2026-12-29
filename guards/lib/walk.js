@@ -43,8 +43,22 @@ function setEntries(name, table, scope) {
   for (const [, key, value] of table.matchAll(TABLE)) assign(scope, `${name}.${key}`, expand(value.replace(/^(["'])(.*)\1$/s, "$2"), scope));
 }
 
+/** $f.FullName and $list[0].Path: a file as an object. Whoever holds the file has its path. */
+const MEMBERS = /\$\{?(\w+)\}?((?:\.\w+|\[[^[\]]*\])+)/;
+const CARRIES_PATH = /\[|\.(?:fullname|(?:ps|pschild|psparent|provider|literal)?path|directory(?:name)?|parent|root|target|linktarget)\b/i;
+
 /** All values that a word can have. A variable of a `for` loop has several. */
 function expand(word, scope) {
+  const member = scope.powershell ? MEMBERS.exec(word) : null;
+  if (!member || !CARRIES_PATH.test(member[2]) || !scope.variables[member[1].toLowerCase()]) return expandEntry(word, scope);
+  const before = word.slice(0, member.index);
+  const after = word.slice(member.index + member[0].length);
+  // Also inside $( ): "$($f.FullName)"
+  const bare = /\$\(\s*$/.test(before) && /^\s*\)/.test(after) ? before.replace(/\$\(\s*$/, "") + `\${${member[1]}}` + after.replace(/^\s*\)/, "") : `${before}\${${member[1]}}${after}`;
+  return [...new Set([...expandEntry(word, scope), ...expandEntry(bare, scope)])];
+}
+
+function expandEntry(word, scope) {
   const entry = scope.powershell ? ENTRY.exec(word) : null;
   const known = entry && scope.variables[`${entry[1]}.${entry[2] ?? entry[3]}`.toLowerCase()];
   if (!known) return expandWord(word, scope);
@@ -59,6 +73,7 @@ function expandWord(word, scope) {
     if (/^pwd$/i.test(name)) return [scope.cwd];
     if (/^(home|userprofile)$/i.test(name)) return [os.homedir()];
     if (scope.variables[name.toLowerCase()]) return scope.variables[name.toLowerCase()];
+    if (scope.powershell && name === "_") return null; // Git Bash keeps the last program in it
     const value = ENVIRONMENT.get(name.toLowerCase());
     return value === undefined ? null : [value];
   };
@@ -246,6 +261,8 @@ function single(command, { pipeline, index, received }, scope, visit) {
     program: starts,
     args: text === null ? args : cmd ? args.slice(0, cmd.at + 1) : args.filter((a) => a !== text && !(/^(eval|iex|invoke-expression)$/.test(name) || POWERSHELL.test(name))),
     raw: words,
+    /** All values of a word, as they are known at this command. */
+    valuesOf: (word) => expand(word, scope),
     assignments: [...expandAll(assignments), ...lists.flatMap(({ items }) => items)],
     isValue: !!values || !name || declared.length > 0,
     command,

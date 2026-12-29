@@ -4,7 +4,7 @@
 
 Closes gaps on Windows. **Update if you use PowerShell or cmd:** with 0.2.0, some everyday spellings got past the guards, among them deleting a file in a `read-only` place.
 
-- PowerShell: assignments in all common spellings (`$d='X:\'`, `[string]$d = ...`, `$d += ...`, `Set-Variable`), `cd` and variables inside `{ ... }`, commands behind `$result =`, `Join-Path` and splatting (`@options`) are followed, by every guard. After `if (...) { cd x }` both folders count.
+- PowerShell: assignments in all common spellings (`$d='X:\'`, `[string]$d = ...`, `$d += ...`, `Set-Variable`), `cd` and variables inside `{ ... }`, commands behind `$result =`, `Join-Path` and splatting (`@options`) are followed, by every guard, and so are files in variables (`$file.FullName`, `$list[0]`). After `if (...) { cd x }` both folders count.
 - `untrusted-code` looks into PowerShell blocks, `cmd /c` and `Start-Process`, and stops `iex` with `DownloadString` or a download inside a text.
 - `cmd /c` is read by the rules of cmd: `^`, `if`, `for`, `@`, `call`.
 - `secret-files` knows `findstr`, `switch -File`, `fc`, `certutil`, `find` of cmd, `[IO.File]::ReadAllText($file)` and `-InFile`.
