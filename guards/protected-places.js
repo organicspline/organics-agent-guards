@@ -10,6 +10,8 @@
 const { runGuard } = require("./lib/io");
 const { startClock, walk, join, braces, CD } = require("./lib/walk");
 const { readPlace, mentions, locate } = require("./lib/places");
+const { parse } = require("./lib/shell");
+const { holders, refers } = require("./lib/flow");
 const { INTERPRETER, SEARCH_VALUES, baseName, unwrap, operands, withSubshell, allIn, powershellAssignment, powershellWords } = require("./lib/command");
 
 const MODES = ["block", "read-only", "ask"];
@@ -105,7 +107,7 @@ function pathsIn(text, pipeline) {
 const programsIn = ({ name, args }) => (INTERPRETER.test(name) || name === "deno" || name === "bun" ? args.filter((a) => /["']/.test(a)) : []);
 
 /** Where a word leads. In PowerShell and cmd /E is an option, not the drive that Git Bash writes as /e. */
-const find = (word, place, { cwd, powershell }) => (powershell && /^\/{1,2}[a-z]$/i.test(word) && place.forms.every(([root]) => /^[a-z]:$/.test(root)) ? null : locate(word, place, cwd));
+const find = (word, place, { cwd, powershell, held }) => held && refers(word, held) ? "inside" : (powershell && /^\/{1,2}[a-z]$/i.test(word) && place.forms.every(([root]) => /^[a-z]:$/.test(root)) ? null : locate(word, place, cwd));
 
 const OPERATOR = /^(-[ci]?(eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)|-(join|f|and|or|is|isnot|as)|[+*\/%-])$/i;
 /** A ( right behind something may call it: $_.Delete(), $_.$name(). What stands in other parentheses is judged as a command of its own. */
@@ -135,15 +137,21 @@ function setsProperty({ powershell, raw, valuesOf }, isInside) {
   return holder !== undefined && /^[^=]*=(?!=)/.test(raw[0] + (raw[1] ?? "")) && valuesOf(holder).some(isInside);
 }
 
-/** $files | Move-Item: the variable holds files of the place. After Get-Content it holds only text. */
-const CONTENT = /^(get-content|gc|cat|type|import-csv|select-string|sls)$/i;
-function holdsFiles({ powershell, valuesOf }, { words }, isInside) {
-  if (!powershell || words.length !== 1 || !/^\$/.test(words[0])) return false;
-  const values = valuesOf(words[0]);
-  return !CONTENT.test(values[0]) && values.some(isInside);
+/** $files | Move-Item: the variable holds files of the place. Lines of Get-Content know their file too. */
+const holdsFiles = ({ powershell, valuesOf }, { words }, isInside) => powershell && words.some((w) => /\$/.test(w) && valuesOf(w).some(isInside));
+
+/** Takes what comes through the pipe as text. A command that writes needs a file that is named and known: -Path { $_.FullName } is not. */
+function takesText({ name, args, raw, command, valuesOf }, isInside) {
+  if (command.blocks.length) return false;
+  if (/^(convertfrom-(json|csv)|clip|set-clipboard|scb|out-gridview|ogv|measure|group)$/.test(name) || INTERPRETER.test(name)) return true;
+  if (/^(%|foreach|foreach-object)$/.test(name)) return args.length === 1 && /^(name|basename|fullname|extension|length)$/i.test(args[0]);
+  if (/^(copy-item|cpi|cp|copy)$/.test(name)) return args.length === 2 && /^-destination$/i.test(args[0]) && !isInside(args[1]) && !/[$({]/.test(args[1]);
+  if (!/^(set-content|sc|add-content|ac|out-file|export-csv|epcsv|tee-object)$/.test(name)) return false;
+  const words = raw.slice(1);
+  const at = words.findIndex((w) => /^-(literal|file)?path$/i.test(w));
+  const target = at === -1 ? words[0] : words[at + 1];
+  return !!target && !target.startsWith("-") && valuesOf(target).every((v) => !/[({]|\$_|\$.*[.[]/.test(v) && !isInside(v)) && !args.some(isInside);
 }
-/** Takes what a variable holds as text and writes it to a file that is named. */
-const takesText = ({ name, args }) => /^convertfrom-(json|csv)$/.test(name) || (/^(set-content|sc|add-content|ac|out-file|export-csv|epcsv|tee-object)$/.test(name) && args.some((a, i) => /^-(literal|file)?path$/i.test(a) || (i === 0 && !/^[-$]/.test(a))));
 
 /** What a command does with the place: null, or a short text. */
 function touches(place, visited, readOnly) {
@@ -190,7 +198,7 @@ function touches(place, visited, readOnly) {
   if (visited.inShell && !inPlace) return null; // the commands inside are visited one by one
   const reader = onlyReads({ name, args, powershell }, where) || (!inPlace && blocksOnlyRead(visited));
   if (!reader) return "may change it";
-  if (powershell && /\.\w+\s*\(|::/.test(args.join(" "))) return "may change it";
+  if (powershell && args.some((a) => /\.\w+\s*\(|::/.test(a))) return "may change it";
   return null;
 }
 
@@ -279,9 +287,10 @@ function pipesOn(place, visited, seen) {
   const state = seen.get(pipeline);
   if (state.from < 0 && (command.subshell.length || command.blocks.length) && withSubshell(command).some((c) => c.words.some((w) => find(w, place, visited) === "inside"))) state.from = index;
   const isInside = (w) => find(w, place, visited) === "inside";
-  if (state.from < 0 && index > 0 && !state.held && [...withSubshell(pipeline[0])].some((c) => holdsFiles(visited, c, isInside))) Object.assign(state, { held: true, from: 0 });
+  if (state.from < 0 && visited.held?.functions.has(name)) state.from = index;
+  if (state.from < 0 && index > 0 && !state.held && allIn(pipeline[0]).some((c) => holdsFiles(visited, c, isInside))) Object.assign(state, { held: true, from: 0 });
   if (state.from >= 0 && index > state.from && name) {
-    const fine = (state.held && takesText(visited)) || blocksOnlyRead(visited) || (READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a))));
+    const fine = (state.held && takesText(visited, isInside)) || blocksOnlyRead(visited) || (READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a))));
     if (!fine) return "may change it";
   }
   if (state.from < 0 && (withoutTalk(visited).some((w) => find(w, place, visited) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) state.from = index;
@@ -305,7 +314,7 @@ function readPlaces(options) {
 }
 
 /** In PowerShell objects carry the path: $files | Remove-Item, Remove-Item $_.FullName */
-const CHANGERS = /(?:^|[|;{(\n])[ \t]*(?:remove-item|ri|rm|del|erase|rd|rmdir|move-item|mi|mv|move|rename-item|rni|ren|set-content|clear-content|clc|add-content|set-itemproperty)\b([^|;{}\n]*)/gi;
+const CHANGERS = /(?:^|[|;{(\n])[ \t]*(?:remove-item|ri|rm|del|erase|rd|rmdir|move-item|mi|mv|move|rename-item|rni|ren|set-content|clear-content|clc|add-content|sc|ac|set-itemproperty)\b([^|;{}\n]*)/gi;
 const changesUnknown = (source) => [...source.matchAll(CHANGERS)].some(([, rest]) => !/(^|\s)["']?[^\s"'$()-]/.test(rest) || /\$(?!env:)/i.test(rest));
 
 /** Remove-Item @options: the path stands in a hashtable. */
@@ -343,7 +352,8 @@ function inspect(event, place, cwd) {
     if (powershell && (source.match(/@(['"])[ \t]*\r?\n[^]*?\r?\n\1@/g) || []).some((t) => mentions(t, place))) return "names it";
     if (powershell && readOnly && /\)\s*\.\s*\w+\s*\(|::|\.\w+\(/.test(source) && mentions(source, place)) return "may change it";
     if (powershell && readOnly && (changesUnknown(source) || changesSplat(source, place)) && mentions(source, place)) return "may change it";
-    return walk(source, { cwd, powershell }, (visited) => touches(place, visited, readOnly) || (readOnly ? pipesOn(place, visited, seen) : null));
+    const held = powershell && readOnly && mentions(source, place) ? holders(parse(source, { powershell }), (w) => mentions(w, place)) : null;
+    return walk(source, { cwd, powershell, marked: held?.variables }, (visited) => touches(place, { ...visited, held }, readOnly) || (readOnly ? pipesOn(place, { ...visited, held }, seen) : null));
   }
   if (Object.hasOwn(PATH_TOOLS, tool)) {
     if (readOnly && PATH_TOOLS[tool] === "reads") return null;

@@ -44,19 +44,18 @@ function setEntries(name, table, scope) {
 }
 
 /** $f.FullName and $list[0].Path: a file as an object. Whoever holds the file has its path. */
-const MEMBERS = /\$\{?(\w+)\}?((?:\.\w+|\[[^[\]]*\])+)/;
+const MEMBERS = /\$\{?(\w+)\}?((?:\.\w+|\[[^[\]]*\])+)/g;
+const IN_PARENTHESES = /\$\(\s*\$\{?(\w+)\}?((?:\.\w+|\[[^[\]]*\])+)\s*\)/g;
 const CARRIES_PATH = /\[|\.(?:fullname|(?:ps|pschild|psparent|provider|literal)?path|directory(?:name)?|parent|root|target|linktarget)\b/i;
 
 /** All values that a word can have. A variable of a `for` loop has several. */
 function expand(word, scope) {
-  const member = scope.powershell ? MEMBERS.exec(word) : null;
-  if (!member || !CARRIES_PATH.test(member[2]) || !scope.variables[member[1].toLowerCase()]) return expandEntry(word, scope);
-  const before = word.slice(0, member.index);
-  const after = word.slice(member.index + member[0].length);
-  // Also inside $( ): "$($f.FullName)"
-  const bare = /\$\(\s*$/.test(before) && /^\s*\)/.test(after) ? before.replace(/\$\(\s*$/, "") + `\${${member[1]}}` + after.replace(/^\s*\)/, "") : `${before}\${${member[1]}}${after}`;
-  return [...new Set([...expandEntry(word, scope), ...expandEntry(bare, scope)])];
+  if (!scope.powershell || !/\$/.test(word)) return expandEntry(word, scope);
+  // Also inside $( ): "$($a.FullName);$($b.FullName)"
+  const bare = word.replace(IN_PARENTHESES, (all, name, members) => (holds(name, members, scope) ? `\${${name}}` : all)).replace(MEMBERS, (all, name, members) => (holds(name, members, scope) ? `\${${name}}` : all));
+  return bare === word ? expandEntry(word, scope) : [...new Set([...expandEntry(word, scope), ...expandEntry(bare, scope)])];
 }
+const holds = (name, members, scope) => CARRIES_PATH.test(members) && scope.variables[name.toLowerCase()];
 
 function expandEntry(word, scope) {
   const entry = scope.powershell ? ENTRY.exec(word) : null;
@@ -65,11 +64,17 @@ function expandEntry(word, scope) {
   // Also inside $( ): "$($m.Path)"
   const before = word.slice(0, entry.index).replace(/\$\(\s*$/, "");
   const after = word.slice(entry.index + entry[0].length);
-  return known.flatMap((v) => expandWord(before + v + (before.length < entry.index ? after.replace(/^\s*\)/, "") : after), scope));
+  const marker = scope.marked?.has(entry[1].toLowerCase()) ? [word] : [];
+  return marker.concat(known.flatMap((v) => expandWord(before + v + (before.length < entry.index ? after.replace(/^\s*\)/, "") : after), scope)));
 }
 
 function expandWord(word, scope) {
   const lookup = (name) => {
+    const values = known(name);
+    // The name stays among the values, so that whoever judges the word still sees where it came from.
+    return values && scope.marked?.has(name.toLowerCase()) ? [...values, `$${name}`] : values;
+  };
+  const known = (name) => {
     if (/^pwd$/i.test(name)) return [scope.cwd];
     if (/^(home|userprofile)$/i.test(name)) return [os.homedir()];
     if (scope.variables[name.toLowerCase()]) return scope.variables[name.toLowerCase()];
@@ -113,14 +118,14 @@ function assign(scope, name, values) {
  * for each command, in order. `program` and `args` are expanded, `raw` are the words as written. `inShell` is true when the
  * command only starts a shell whose program is visited separately. Stops at the first truthy result.
  */
-function walk(source, { cwd, powershell = false }, visit) {
+function walk(source, { cwd, powershell = false, marked = null }, visit) {
   const end = Date.now() + MAX_MS;
   const inTime = (visited) => {
     checkClock();
     if (Date.now() > end) throw tooLong();
     return visit(visited);
   };
-  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: [cwd], stack: [], others: [], depth: 0, texts: [] }, inTime);
+  return pipelines(parse(source, { powershell }), { cwd, powershell, marked, variables: Object.create(null), before: [cwd], stack: [], others: [], depth: 0, texts: [] }, inTime);
 }
 
 const copy = (scope, changes) => ({ ...scope, variables: Object.assign(Object.create(null), scope.variables), ...changes });
@@ -153,6 +158,8 @@ const runsAlways = ({ words, leads }, i) => (/^do$/i.test(words[0]) && i === 0) 
 /** The blocks of a PowerShell command. Nobody knows which one runs, so folders and variables from before stay possible. */
 function blocksOf(command, received, piped, scope, visit) {
   const outer = scope.variables._;
+  // switch (gci x) { default { $_ } }
+  if (!piped && /^switch$/i.test(command.words[0])) piped = { values: command.words.slice(1).filter((w) => !/^-/.test(w)).flatMap((w) => valuesOf([w], scope)) };
   if (piped) scope.variables._ = piped.values ?? undefined;
   for (const [i, block] of command.blocks.entries()) {
     const known = scope.variables;
@@ -304,7 +311,15 @@ function single(command, { pipeline, index, received }, scope, visit) {
   changeFolder(name, (scope.powershell ? withoutCommon(words.slice(1)) : words.slice(1)).map((w) => expand(w, scope)), scope);
 
   if (text !== null) {
-    const inner = pipelines(parse(text, { powershell: innerPower }), copy(scope, { depth: scope.depth + 1, powershell: innerPower, texts: [] }), visit);
+    // Joined, the values of a loop variable give one long text. Each value for itself gives the commands that really run.
+    const lists = words.slice(1).map((w) => expand(w, scope));
+    const ways = Math.max(1, ...lists.map((values) => values.length));
+    const texts = [text];
+    for (let way = 0; ways > 1 && way < ways; way++) {
+      const one = lists.filter((values) => values.length).map((values) => values[way % values.length]);
+      texts.push((cmd ? cmdText(one)?.text : START.test(name) ? startText(name, one) : programOf(name, one).text) || "");
+    }
+    const inner = first([...new Set(texts)], (t) => pipelines(parse(t, { powershell: innerPower }), copy(scope, { depth: scope.depth + 1, powershell: innerPower, texts: [] }), visit));
     if (inner) return inner;
     if (name === "eval") pipelinesKeepScope(text, scope);
   }
