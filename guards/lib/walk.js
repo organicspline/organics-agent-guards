@@ -36,8 +36,25 @@ const VARIABLE = /\$\{(?:env:)?(\w+)(?!\w)(?::?-([^{}]*)(?=\}))?[^{}]*\}|\$(?:en
 const USER = os.userInfo().username;
 const ENVIRONMENT = new Map(Object.entries(process.env).map(([name, value]) => [name.toLowerCase(), value]));
 
+/** $m.Path and $m['Path'], where $m = @{ Path = 'x' } stands in the same command. */
+const ENTRY = /\$\{?(\w+)\}?(?:\.(\w+)|\[["']?(\w+)["']?\])/;
+const TABLE = /(?:^@\{|[;\n])\s*["']?(\w+)["']?\s*=\s*("[^"]*"|'[^']*'|[^\s;{}]+)/g;
+function setEntries(name, table, scope) {
+  for (const [, key, value] of table.matchAll(TABLE)) assign(scope, `${name}.${key}`, expand(value.replace(/^(["'])(.*)\1$/s, "$2"), scope));
+}
+
 /** All values that a word can have. A variable of a `for` loop has several. */
 function expand(word, scope) {
+  const entry = scope.powershell ? ENTRY.exec(word) : null;
+  const known = entry && scope.variables[`${entry[1]}.${entry[2] ?? entry[3]}`.toLowerCase()];
+  if (!known) return expandWord(word, scope);
+  // Also inside $( ): "$($m.Path)"
+  const before = word.slice(0, entry.index).replace(/\$\(\s*$/, "");
+  const after = word.slice(entry.index + entry[0].length);
+  return known.flatMap((v) => expandWord(before + v + (before.length < entry.index ? after.replace(/^\s*\)/, "") : after), scope));
+}
+
+function expandWord(word, scope) {
   const lookup = (name) => {
     if (/^pwd$/i.test(name)) return [scope.cwd];
     if (/^(home|userprofile)$/i.test(name)) return [os.homedir()];
@@ -107,7 +124,7 @@ function pipelinesIn(list, scope, visit, before) {
         first(command.substitutions, (inner) => inside(inner, [])) ||
         inside(command.subshell, received) ||
         single(command, { pipeline, index, received }, scope, visit) ||
-        (command.blocks.length ? blocksOf(command, received, index ? handedOver(pipeline[0], scope) : null, scope, visit) : null);
+        (command.blocks.length ? blocksOf(command, received, index ? { values: handedOver(pipeline[0], scope) } : null, scope, visit) : null);
       if (hit) return hit;
       texts = [...texts, ...withSubshell(command).flatMap((c) => [...c.texts, ...echoed(c, scope)])];
     }
@@ -120,7 +137,8 @@ const runsAlways = ({ words, leads }, i) => (/^do$/i.test(words[0]) && i === 0) 
 
 /** The blocks of a PowerShell command. Nobody knows which one runs, so folders and variables from before stay possible. */
 function blocksOf(command, received, piped, scope, visit) {
-  if (piped) assign(scope, "_", piped);
+  const outer = scope.variables._;
+  if (piped) scope.variables._ = piped.values ?? undefined;
   for (const [i, block] of command.blocks.entries()) {
     const known = scope.variables;
     const folders = foldersOf(scope);
@@ -129,9 +147,10 @@ function blocksOf(command, received, piped, scope, visit) {
     if (hit) return hit;
     if (!runsAlways(command, i)) addFolders(scope, folders);
     for (const [name, values] of Object.entries(known)) {
-      if (scope.variables[name] !== values) assign(scope, name, [...new Set([...values, ...(scope.variables[name] ?? [])])].slice(0, MAX_WORDS));
+      if (scope.variables[name] !== values) assign(scope, name, [...new Set([...(values ?? []), ...(scope.variables[name] ?? [])])].slice(0, MAX_WORDS));
     }
   }
+  if (piped) scope.variables._ = outer;
   return null;
 }
 
@@ -144,9 +163,11 @@ function handedOver({ words }, scope) {
 const foldersOf = ({ cwd, before, stack, others }) => [{ cwd, before, stack }, ...others];
 const MAX_FOLDERS = 256;
 const tidy = (p) => {
+  // The first part is the drive, or empty: .. does not lead out of it.
+  const [root, ...parts] = p.toLowerCase().split(/[\\/]+/);
   const out = [];
-  for (const part of p.toLowerCase().split(/[\\/]+/)) part === ".." && out.length ? out.pop() : part !== "." && out.push(part);
-  return out.join("/");
+  for (const part of parts) part === ".." ? out.pop() : part && part !== "." && out.push(part);
+  return [/^[\\/]{2}/.test(p) ? "//" : root, ...out].join("/");
 };
 /** The first is the folder in which the commands most likely run. The same folder counts once. */
 function setFolders(scope, list) {
@@ -249,6 +270,7 @@ function single(command, { pipeline, index, received }, scope, visit) {
         delete scope.variables[target.toLowerCase()];
         continue;
       }
+      if (assigned.values[0].startsWith("@{")) setEntries(target, assigned.values[0], scope);
       const old = assigned.append ? scope.variables[target.toLowerCase()] ?? [] : [];
       assign(scope, target, old.length ? [...new Set([...combine([old, found]), ...found])].slice(0, MAX_WORDS) : found);
     }

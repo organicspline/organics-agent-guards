@@ -179,6 +179,9 @@ function secretInPowershell(source, cwd, options) {
   return null;
 }
 
+/** find . -name "*.key" */
+const FIND_OF_UNIX = /^-(i?(name|path|regex|wholename|lname)|type|(max|min)depth|depth|print0?|delete|exec(dir)?|ok(dir)?|not|and|or|[oa]|prune|size|empty|newer\w*|[acm](time|min)|user|group|perm|links|ls|follow|x?dev|mount|quit|true|false|[HLPEXds])$/;
+
 /** [IO.File]::ReadAllText($f) with the value of $f */
 const READ_CALL = /(?:Read(?:All\w+|Lines)|Open(?:Text|Read)|StreamReader\]::new)\(\s*["']?([^"'),]+)/i;
 
@@ -289,8 +292,8 @@ function leaks(visited, options, pipelineSecrets, depth = 0) {
   if (visited.powershell) {
     const opened = [visited.program, ...args].map((w) => READ_CALL.exec(w)?.[1]).filter(Boolean);
     const sent = /^(irm|iwr|invoke-restmethod|invoke-webrequest)$/.test(name) ? args.filter((a, i) => /^-inf(i(le?)?)?$/i.test(args[i - 1] ?? "")) : [];
-    // find "text" file, as in cmd, not find . -name "*.key". /c only counts.
-    const searched = name === "find" && !args.some((a) => /^\/{1,2}c$|^-/i.test(a)) ? args.filter((a) => !/^\/{1,2}\w+$/.test(a)).slice(1) : [];
+    // find "text" file, as in cmd. /c only counts.
+    const searched = name === "find" && !args.some((a) => /^\/{1,2}c$/i.test(a) || FIND_OF_UNIX.test(a)) ? args.filter((a) => !/^\/{1,2}\w+$/.test(a)).slice(1) : [];
     const hit = find([...opened, ...sent, ...searched]);
     if (hit) return hit;
   }
@@ -364,16 +367,18 @@ function check(event, options = {}) {
   const cwd = event.cwd || process.cwd();
   let hit = null;
   if (typeof input.command === "string") {
-    const seen = { pipeline: null, secrets: [], read: new Map() };
+    const seen = { secrets: new Map(), read: new Map() };
     const powershell = event.tool_name === "PowerShell";
     if (powershell) hit = secretInPowershell(input.command.replace(/@(['"])[ \t]*\r?\n[^]*?\r?\n\1@/g, "''"), cwd, options);
     hit ||= walk(input.command, { cwd, powershell }, (visited) => {
-      if (seen.pipeline !== visited.pipeline) Object.assign(seen, { pipeline: visited.pipeline, secrets: [] });
+      // Blocks are visited in between, so each pipeline keeps its own list.
+      if (!seen.secrets.has(visited.pipeline)) seen.secrets.set(visited.pipeline, []);
+      const secrets = seen.secrets.get(visited.pipeline);
       // find -name .env | while read f; do cat "$f"; done
       const viaRead = PRINTERS.test(visited.name) && visited.raw.map((w) => seen.read.get(/^\$\{?(\w+)\}?$/.exec(w)?.[1])).find(Boolean);
-      const found = viaRead || leaks(visited, options, seen.secrets);
-      if (visited.name === "read" && seen.secrets.length) for (const w of visited.args) seen.read.set(w, seen.secrets[0]);
-      if (!found) seen.secrets.push(...visited.args.map((a) => secretIn(a, visited.cwd, options) || (visited.name === "find" && typical(a, options))).filter(Boolean));
+      const found = viaRead || leaks(visited, options, secrets);
+      if (visited.name === "read" && secrets.length) for (const w of visited.args) seen.read.set(w, secrets[0]);
+      if (!found) secrets.push(...visited.args.map((a) => secretIn(a, visited.cwd, options) || (visited.name === "find" && typical(a, options))).filter(Boolean));
       return found;
     });
   } else if (event.tool_name === "Read") hit = secretIn(String(input.file_path || ""), cwd, options);

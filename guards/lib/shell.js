@@ -27,6 +27,8 @@ const newCommand = () => ({
   /** One list of pipelines for each { ... } in PowerShell, and in `leads` the word in front of each. */
   blocks: [],
   leads: [],
+  /** Not empty when & of PowerShell stands in front: & $program */
+  called: [],
 });
 
 /** The text in $'...', where \n and \x41 are escapes. */
@@ -39,7 +41,7 @@ const ansi = (text) =>
     return code <= 0x10ffff ? String.fromCodePoint(code) : all;
   }).split("\0")[0]; // bash stops there too
 
-const isEmpty = (command) => Object.values(command).every((list) => !list.length);
+const isEmpty = ({ called, ...command }) => Object.values(command).every((list) => !list.length);
 
 /** How deep $(( is read both as arithmetic and as a command. Every level doubles the work. */
 const MAX_READINGS = 2;
@@ -268,7 +270,9 @@ function reader(source, powershell, level = 0) {
         if (operator === "|" || operator === "|&") {
           endCommand();
           openPipe = true;
-        } else if (operator !== "\n" || !openPipe) endPipeline();
+        } else if (operator === "&" && powershell && word === null && !command.words.length && isEmpty(command)) command.called.push(true); // also behind a pipe
+        else if (operator !== "\n" || !openPipe) endPipeline();
+        if (operator === "&" && powershell && !command.words.length) command.called = [true];
         if (operator === "\n") readBodies();
       } else if (/[<>]/.test(c) && next === "(" && !powershell) nested(2);
       else if (/[<>&]/.test(c)) redirection();

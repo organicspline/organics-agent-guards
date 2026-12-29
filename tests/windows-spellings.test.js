@@ -544,6 +544,93 @@ each("code, loops and values, allowed", code, "PowerShell", null, [
   "iex \"git status\"",
 ]);
 
+each("place, what a block calls, stopped", place, "PowerShell", "deny", [
+  "gci X:\\ro | % { $_.Name > $_.FullName }",
+  "gci X:\\ro | % { 'x' > $_ }",
+  "gci X:\\ro | % { gc C:\\a > $_.FullName }",
+  "gci X:\\ro | % { $_.$m() }",
+  "gci X:\\ro | % { $_.'Delete'() }",
+  "gci X:\\ro | % { $_.\"Delete\"() }",
+  "gci X:\\ro | % { \"$($_.Delete())\" }",
+  "gci X:\\ro | % { [IO.File]::Delete($_) }",
+  "gci X:\\ro | % { & $_.FullName }",
+  "gci X:\\ro | % { & $prog }",
+  "gci X:\\ro | % { $_ | & $prog }",
+  "gci X:\\ro | % { . $_.FullName }",
+  "cd C:\\; if (1) { cd ..\\..\\x }; if (1) { cd X:\\ }; gc protected\\a",
+  "cd \\\\srv\\a; if (1) { cd X:\\ }; gc protected\\a",
+]);
+
+each("place, what a block calls, allowed", place, "PowerShell", null, [
+  "gci X:\\ro | % { $_.Name > $null }",
+  "gci X:\\ro | % { \"$($_.Name): $($_.Length)\" }",
+  "gci X:\\ro | % { $_.Name }",
+  "gci X:\\ro | % { $n = $_.Name; $n }",
+]);
+
+each("secret, what a block calls, stopped", secret, "PowerShell", "deny", [
+  "find /i \"TOKEN\" .env",
+  "find \"a-b\" .env",
+  "find \"-x\" .env",
+  "cmd /c 'find /v /n \"\" .env'",
+]);
+
+each("secret, what a block calls, allowed", secret, "PowerShell", null, [
+  "find . -name '*.key'",
+  "find . -maxdepth 2 -iname '*.key' -print",
+  "find /c \"TOKEN\" .env",
+]);
+
+each("place, longer pipelines and hashtables, stopped", place, "PowerShell", "deny", [
+  "Get-ChildItem X:\\ro | Where-Object { $_.Length -gt 1 } | Move-Item -Destination C:\\b",
+  "gci X:\\ro | ? { $_.Length } | Set-Content -Value changed",
+  "gci X:\\ro | ? { $_.Length } | Add-Content -Value x",
+  "gci X:\\ro | ? { $_.Length } | Set-Acl -AclObject $a",
+  "gci X:\\ro | ? { $_.Length } | Unblock-File",
+  "gci X:\\ro | ? { $_.Length } | Invoke-Item",
+  "gci X:\\ro | ? { $_.Length } | ForEach-Object { cmd /c attrib +r $_.FullName }",
+  "gci X:\\ro | ? { $_.Length } | % { python a.py $_ }",
+  "gci X:\\ro | ? { $_.Length } | % { attrib +r $_ }",
+  "gci X:\\ro | ? { $_.Length } | % { icacls $_ /grant x }",
+  "gci X:\\ro | ? { $_.Length } | % { .\\clean.ps1 $_ }",
+  "gci X:\\ro | ? { $_.Length } | % { $_.IsReadOnly = $false }",
+  "gci X:\\ro | % { $_ } | Move-Item -Destination C:\\b",
+  "gci X:\\ro | Sort-Object { $_.Length } | Move-Item -Destination C:\\b",
+  "gci X:\\ro | % { if (1) { $_ } } | Move-Item -Destination C:\\b",
+  "gci X:\\ro | ? { gci C:\\a | % { $_ } } | Unblock-File",
+  "$m = @{ Root = 'X:\\' }; Set-Content \"$($m.Root)ro\\a\" x",
+  "$m = @{ Root = 'X:\\ro' }; Unblock-File $m.Root",
+  "function f { param($q) Set-Content @q }; f @{ Path = 'X:\\ro\\a' }",
+  "$p = @{ Path = 'X:\\ro\\a' }; Set-Content @p",
+  "$r='X:\\ro'; $p = @{ Path = \"$r\\a\" }; Set-Content @p",
+]);
+
+each("place, longer pipelines and hashtables, allowed", place, "PowerShell", null, [
+  "gci X:\\ro | ? { $_.Length -gt 1 } | select Name",
+  "gci X:\\ro | ? { $_.Length } | % { $_.Name } | sort",
+  "gci X:\\ro | ? { $_.Length }; gci C:\\a | Unblock-File",
+  "Get-Content X:\\ro\\r.txt; npm i @types/node",
+  "Get-Content X:\\ro\\r.txt; npx @angular/cli -v",
+  "Get-Content X:\\ro\\r.txt; git commit -m 'mail @bob'",
+  "Get-Content X:\\ro\\r.txt; pnpm --filter @app/web build",
+  "Get-Content X:\\ro\\r.txt; curl.exe -d @body.json https://e.com",
+  "$q = @{ Uri = 'https://e.com' }; Get-Content X:\\ro\\a; Invoke-RestMethod @q",
+]);
+
+each("secret, longer pipelines and hashtables, stopped", secret, "PowerShell", "deny", [
+  "$m = @{ Path = '.env' }; Get-Content $m.Path",
+  "$m=@{A='x';Path='.env'};gc $m.Path",
+  "$m = @{\n A = 1\n Path = '.env'\n}\ngc $m['Path']",
+  "gci .env | % { $_.FullName } | xargs cat",
+  "'.env' | % { if (1) { gc $_ } }",
+  "'.env' | ? { $_ } | % { gc $_ }",
+]);
+
+each("secret, longer pipelines and hashtables, allowed", secret, "PowerShell", null, [
+  "$m = @{ Env='.env'; Doc='a.md' }; gc $m.Doc",
+  "'.env' | % { Test-Path $_ }; gci *.md | % { gc $_ }",
+]);
+
 test("find of Unix in PowerShell", () => {
   for (const c of ["find . -name '*.key'", "find input -iname '*.ppt' -o -iname '*.key'", "find . -type f -not -path './.*'"]) assert.equal(secret(c, "PowerShell"), null, c);
 });

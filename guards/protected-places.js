@@ -105,20 +105,23 @@ function pathsIn(text, pipeline) {
 const programsIn = ({ name, args }) => (INTERPRETER.test(name) || name === "deno" || name === "bun" ? args.filter((a) => /["']/.test(a)) : []);
 
 /** Where a word leads. In PowerShell and cmd /E is an option, not the drive that Git Bash writes as /e. */
-const find = (word, place, { cwd, powershell }) => (powershell && /^\/{1,2}[a-z]$/i.test(word) ? null : locate(word, place, cwd));
+const find = (word, place, { cwd, powershell }) => (powershell && /^\/{1,2}[a-z]$/i.test(word) && place.forms.every(([root]) => /^[a-z]:$/.test(root)) ? null : locate(word, place, cwd));
 
 const OPERATOR = /^(-[ci]?(eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)|-(join|f|and|or|is|isnot|as)|[+*\/%-])$/i;
-/** $_.Name, "$($_.Line): x", $_.Length -gt 5. Not $_.Delete(), $_.Name = 'x' and & $program $_. */
-const isExpression = ([word, next]) =>
-  !word || ((/^[$\d]/.test(word) || /\s/.test(word)) && !/(\.|::)\w+\(|\.(exe|cmd|bat|ps1)\b/i.test(word) && !/^\$[\w.]+\W?=/.test(word) && (next === undefined || OPERATOR.test(next)));
+/** Any ( that does not belong to $( ) may call something: $_.Delete(), $_.$name() */
+const CALLS = /(?<!\$)\(/;
+/** $_.Name, "$($_.Line): x", $_.Length -gt 5. Not $_.Delete(), $_.Name = 'x' and & $program. */
+const isExpression = ({ called }, words) =>
+  !words.length || (!called.length && (/^[$\d]/.test(words[0]) || /\s/.test(words[0])) && !words.some((w) => CALLS.test(w)) && !/^\$[\w.]+\W?=/.test(words[0]) && (words[1] === undefined || OPERATOR.test(words[1])));
 
 /** ForEach-Object { ... } whose block only reads or shows something. */
 function blocksOnlyRead({ command, name, powershell, index }) {
   if (!powershell || !index || !/^(%|foreach|foreach-object)$/.test(name) || !command.blocks.length) return false;
   return command.blocks.flat(2).flatMap(allIn).every((inner) => {
+    if (inner.redirects.some(({ operator, target }) => operator !== "<" && !/^\$null$/i.test(target))) return false;
     let words = powershellWords(inner, 0);
     words = powershellAssignment(words)?.values ?? words;
-    if (isExpression(words)) return true;
+    if (isExpression(inner, words)) return true;
     const program = baseName(words[0]);
     return READERS.has(program) && onlyReads({ name: program, args: words.slice(1), powershell }, []);
   });
@@ -252,14 +255,16 @@ function onlyReads({ name, args, powershell }, where) {
 function pipesOn(place, visited, seen) {
   const { pipeline, index, name, args, command } = visited;
   // ( ... ) | rm, { ...; } | rm and for ...; done | rm: the names come from the commands before.
-  if (seen.pipeline !== pipeline) Object.assign(seen, { pipeline, from: seen.any && /^(\}|done)$/.test(pipeline[0].words[0]) ? 0 : -1 });
-  if (seen.from < 0 && (command.subshell.length || command.blocks.length) && withSubshell(command).some((c) => c.words.some((w) => find(w, place, visited) === "inside"))) seen.from = index;
-  if (seen.from >= 0 && index > seen.from && name) {
+  // Blocks and parentheses are visited in between, so each pipeline keeps its own state.
+  if (!seen.has(pipeline)) seen.set(pipeline, { from: seen.any && /^(\}|done)$/.test(pipeline[0].words[0]) ? 0 : -1 });
+  const state = seen.get(pipeline);
+  if (state.from < 0 && (command.subshell.length || command.blocks.length) && withSubshell(command).some((c) => c.words.some((w) => find(w, place, visited) === "inside"))) state.from = index;
+  if (state.from >= 0 && index > state.from && name) {
     const fine = blocksOnlyRead(visited) || (READERS.has(name) ? onlyReads(visited, []) : FILTERS.test(name) && !((/^(sed|awk)$/.test(name) || /^(\?|where)/.test(name)) && args.some((a) => FILTER_ACTS.test(a))));
     if (!fine) return "may change it";
   }
-  if (seen.from < 0 && (withoutTalk(visited).some((w) => find(w, place, visited) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) seen.from = index;
-  if (seen.from >= 0) seen.any = true;
+  if (state.from < 0 && (withoutTalk(visited).some((w) => find(w, place, visited) === "inside") || visited.texts.some((t) => mentions(t, place)) || locate(".", place, visited.cwd) === "inside")) state.from = index;
+  if (state.from >= 0) seen.any = true;
   return null;
 }
 
@@ -283,8 +288,14 @@ const CHANGERS = /(?:^|[|;{(\n])[ \t]*(?:remove-item|ri|rm|del|erase|rd|rmdir|mo
 const changesUnknown = (source) => [...source.matchAll(CHANGERS)].some(([, rest]) => !/(^|\s)["']?[^\s"'$()-]/.test(rest) || /\$(?!env:)/i.test(rest));
 
 /** Remove-Item @options: the path stands in a hashtable. */
-const SPLAT = /(?:^|[|;{(\n])[ \t]*([\w-]+)\b(?=[^|;{}\n]*\s@\w)/g;
-const changesSplat = (source) => [...source.matchAll(SPLAT)].some(([, name]) => !READERS.has(name.toLowerCase()));
+const SPLAT = /(?:^|[|;{(\n])[ \t]*([\w-]+)\b(?=[^|;{}\n]*\s@(\w+)(?![\w/.-]))/g;
+function changesSplat(source, place) {
+  return [...source.matchAll(SPLAT)].some(([, name, options]) => {
+    if (READERS.has(name.toLowerCase()) || !new RegExp(`\\$(?:\\w+:)?${options}\\b`, "i").test(source)) return false; // 'mail @bob'
+    const table = new RegExp(`\\$${options}\\s*=\\s*@\\{([^{}]*)\\}`, "i").exec(source)?.[1];
+    return table === undefined || table.includes("$") || mentions(table, place);
+  });
+}
 
 const PATH_TOOLS = { LS: "reads", Read: "reads", Glob: "reads", Grep: "reads", Write: "writes", Edit: "writes", MultiEdit: "writes", NotebookEdit: "writes" };
 
@@ -304,13 +315,13 @@ function inspect(event, place, cwd) {
   const tool = String(event.tool_name || "");
   const readOnly = place.mode === "read-only";
   if (typeof input.command === "string" && !tool.startsWith("mcp__")) {
-    const seen = {};
+    const seen = new Map();
     const source = input.command;
     const powershell = tool === "PowerShell";
     // Here-strings are not visited, so they are searched as text.
     if (powershell && (source.match(/@(['"])[ \t]*\r?\n[^]*?\r?\n\1@/g) || []).some((t) => mentions(t, place))) return "names it";
     if (powershell && readOnly && /\)\s*\.\s*\w+\s*\(|::|\.\w+\(/.test(source) && mentions(source, place)) return "may change it";
-    if (powershell && readOnly && (changesUnknown(source) || changesSplat(source)) && mentions(source, place)) return "may change it";
+    if (powershell && readOnly && (changesUnknown(source) || changesSplat(source, place)) && mentions(source, place)) return "may change it";
     return walk(source, { cwd, powershell }, (visited) => touches(place, visited, readOnly) || (readOnly ? pipesOn(place, visited, seen) : null));
   }
   if (Object.hasOwn(PATH_TOOLS, tool)) {
