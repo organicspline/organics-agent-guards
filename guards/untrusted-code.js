@@ -10,9 +10,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { runGuard } = require("./lib/io");
-const { startClock } = require("./lib/clock");
+const { startClock, checkClock } = require("./lib/clock");
 const { parse } = require("./lib/shell");
-const { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell } = require("./lib/command");
+const { ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, cmdText, START, startText, powershellAssignment, powershellWords } = require("./lib/command");
 
 const MARKER = "AGENT_GUARDS_REVIEWED";
 const DOWNLOADER = /^(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/;
@@ -150,6 +150,10 @@ function classify(words, cwd) {
 /** $(curl ...), <(curl ...), (irm ...) as an argument */
 const FETCHED = /^[$<]?\(\s*(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i;
 
+/** The same inside a longer text for PowerShell: iex "& { $(irm ...) }", iex ((New-Object Net.WebClient).DownloadString(...)) */
+const FETCH_CALL = /\.download(?:string|data)\(/i;
+const FETCHES = /(?:^|[\s($;{|&])(?:irm|iwr|invoke-webrequest|invoke-restmethod)\b|\.download(?:string|data)\(/i;
+
 /** Resolves ~ and variables set earlier in the same command, so that `cd` can be followed. */
 const expand = (word, variables) =>
   word.replace(/^~(?=$|[\\/])/, os.homedir()).replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables[a || b] ?? all);
@@ -178,17 +182,22 @@ function foreignInPipelines(pipelines, outer) {
     const reviewed = scope.reviewed || pipeline.some((c) => unwrap(c.words).assignments.includes(`${MARKER}=1`));
     let input = scope.input;
     for (const command of pipeline) {
+      checkClock();
       for (const inner of command.substitutions) {
         const hit = foreignInPipelines(inner, { ...scope, input: NO_INPUT });
         if (hit) return hit;
       }
       const received = { ...input, texts: [...input.texts, ...command.texts] };
-      const hit = foreignInPipelines(command.subshell, { ...scope, input: reviewed ? NO_INPUT : received }) || (!reviewed && foreignInCommand(command, scope, received));
+      const hit = foreignInPipelines(command.subshell, { ...scope, input: reviewed ? NO_INPUT : received }) || (!reviewed && foreignInCommand(command, scope, received, pipeline.indexOf(command)));
       if (hit) return hit;
+      for (const block of command.blocks) {
+        const found = foreignInPipelines(block, { ...scope, reviewed, input: reviewed ? NO_INPUT : received });
+        if (found) return found;
+      }
 
       const writers = withSubshell(command);
       input = {
-        downloads: input.downloads || writers.some((c) => DOWNLOADER.test(baseName(unwrap(c.words).words[0] || ""))),
+        downloads: input.downloads || writers.some((c) => DOWNLOADER.test(baseName(unwrap(c.words).words[0] || "")) || c.words.some((w) => FETCH_CALL.test(w))),
         texts: [...input.texts, ...writers.flatMap((c) => c.texts)],
       };
     }
@@ -197,8 +206,9 @@ function foreignInPipelines(pipelines, outer) {
 }
 
 /** Checks one command. A `cd` changes the cwd of the scope. */
-function foreignInCommand(command, scope, input) {
-  const { words } = unwrap(command.words);
+function foreignInCommand(command, scope, input, index) {
+  const own = scope.powershell ? powershellWords(command, index) : command.words;
+  const { words } = unwrap((scope.powershell && powershellAssignment(own)?.values) || own);
   if (!words.length) return null;
   const name = baseName(words[0]);
   const args = words.slice(1);
@@ -208,11 +218,20 @@ function foreignInCommand(command, scope, input) {
   if (program?.stdin && input.downloads) return "a downloaded script piped into an interpreter";
   if (program && [...args, ...(program.stdin ? command.inputs : [])].some((a) => FETCHED.test(a))) return "a downloaded script run by an interpreter";
 
+  if (/^(iex|invoke-expression)$/.test(name) && args.some((a) => FETCHES.test(a))) return "a downloaded script run by an interpreter";
+  if (words.some((w) => /scriptblock\]::create\(/i.test(w) && FETCHES.test(w))) return "a downloaded script run by an interpreter";
+
   const hit = classify(words, scope.cwd);
   if (hit || scope.depth >= MAX_DEPTH) return hit;
   const inside = { ...scope, depth: scope.depth + 1 };
   if (SHELL.test(name) && program.text) {
     const inner = findForeign(program.text, { ...inside, input, powershell: POWERSHELL.test(name) });
+    if (inner) return inner;
+  }
+  // cmd and Start-Process read \ as part of a path, as PowerShell does.
+  const started = name === "cmd" ? cmdText(args)?.text : START.test(name) ? startText(name, args) : null;
+  if (started) {
+    const inner = findForeign(started, { ...inside, input: NO_INPUT, powershell: true });
     if (inner) return inner;
   }
   // The shell may also stand further back, as in `ssh host bash`.

@@ -16,7 +16,7 @@ function segments(raw, platform = process.platform) {
     if (scheme[1] !== "file" || !p.startsWith("/")) p = `//${p}`;
   }
   p = p.replace(/^\/\/[?.]\/(unc\/)?/, (all, unc) => (unc ? "//" : "")).replace(/^\/proc\/(self|\d+)\/root(?=\/)|^\/system\/volumes\/data(?=\/)/, "");
-  const drive = /^([a-z]):(.*)$/s.exec(p) || /^\/(?:mnt|cygdrive)\/([a-z])(\/.*|)$/s.exec(p) || (platform === "win32" && /^\/([a-z])(\/.*|)$/s.exec(p));
+  const drive = /^([a-z]):(.*)$/s.exec(p) || /^\/(?:mnt|(?:proc\/)?cygdrive)\/([a-z])(\/.*|)$/s.exec(p) || (platform === "win32" && /^\/([a-z])(\/.*|)$/s.exec(p));
   let root;
   if (drive) [root, p] = [`${drive[1]}:`, drive[2]];
   else if (/^\/\/[^/]/.test(p)) [root, p] = ["//", p.slice(2).replace(/^[^/@]*@/, "").replace(/^([^/@:]+)[@:][^/]*/, "$1")];
@@ -83,7 +83,9 @@ function textRegex([root, ...rest], platform) {
   }
   if (root === "/") return new RegExp(BEFORE + (names.length ? SEPARATOR + names.join(SEPARATOR) + AFTER : "/"), "i");
   const letter = root[0];
-  const unix = platform === "win32" ? `/(?:(?:mnt|cygdrive)/)?${letter}` : `/(?:mnt|cygdrive)/${letter}`;
+  const mount = "(?:mnt|(?:proc/)?cygdrive)/";
+  // C:/x is a folder on another drive, host:/x is not.
+  const unix = `(?<!(?<![a-z0-9_])[a-z]:)/${platform === "win32" ? `(?:${mount})?` : mount}${letter}`;
   const tail = names.length ? SEPARATOR + names.join(SEPARATOR) + AFTER : "(?=$|[\\\\/\"'`])";
   return new RegExp(`(?:(?<![a-z0-9_])${letter}:|${BEFORE}${unix})${tail}`, "i");
 }

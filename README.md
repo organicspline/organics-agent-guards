@@ -112,7 +112,7 @@ If the settings file is broken and names this guard, every call asks you until t
 
 ### secret-files
 
-**Stops:** reading `.env` and `.env.*`, private keys (`.key`, `.pem`, `.p12`, `id_rsa` and similar), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml`, and the logins of AWS, Docker, kubectl, GitHub and npm in your home folder, with the file tools or with commands such as `cat`, `grep`, `git show` or `python -c`. Also uploading them with `curl`, `scp`, `rsync` and similar.
+**Stops:** reading `.env` and `.env.*`, private keys (`.key`, `.pem`, `.p12`, `id_rsa` and similar), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml`, and the logins of AWS, Docker, kubectl, GitHub and npm in your home folder, with the file tools or with commands such as `cat`, `Get-Content`, `grep`, `findstr`, `git show` or `python -c`. Also uploading them with `curl`, `scp`, `rsync` and similar.
 
 **Lets through:** using such a file without showing it, for example `source .env`, `node --env-file=.env`, `ssh -i key`, adding a line, `grep -q '^NAME=' .env` and listing only the names with `grep -o '^[A-Z_]*=' .env`. Example files such as `.env.example` and public keys are fine too.
 
@@ -133,7 +133,7 @@ Review it before it lands on this machine.
    also inside a longer line: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
-**Stops:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, installs by name with pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem and go, package runners such as `npx`, `uvx` and `pnpm dlx`, `claude plugin install`, `claude mcp add`, and downloads that go straight into an interpreter. It also looks into `bash -c "..."`, `$(...)`, subshells and heredocs that feed a shell.
+**Stops:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, installs by name with pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem and go, package runners such as `npx`, `uvx` and `pnpm dlx`, `claude plugin install`, `claude mcp add`, and downloads that go straight into an interpreter. It also looks into `bash -c "..."`, `cmd /c`, `Start-Process`, `$(...)`, subshells, blocks in PowerShell and heredocs that feed a shell.
 
 **Lets through:** `npm install` and `pip install -r requirements.txt` for what your project already declares, local paths, `npx` for tools of your own project, and commands that only appear as text, such as in a commit message.
 
@@ -210,13 +210,15 @@ It reads the call of the agent. It cannot see what happens after a program has s
 - **Names only:** `echo R:/folder/*` can still list file names.
 - **What was set up before:** shell aliases, functions in your profile, a program that is already running.
 
+In `read-only` places the guard sometimes stops too much. In PowerShell a variable that held files from there once counts as part of the place until the end of the command, even after you gave it another value. Copying a file from there through a variable is stopped in many spellings. Another variable name, or the full path instead of a variable, mostly helps.
+
 What really protects: access rights on the server, a separate account for the agent without those rights, a drive that is not connected while the agent works, and a backup. Use this guard as a second layer against mistakes. An agent that sets the guards up for you must tell you this before you choose, the setup skill is written that way.
 
 ### The other guards
 
-- **secret-files:** a recursive search such as `grep -r` over a folder that also contains such a file, copying the file first and reading the copy, archives, `printenv`, editors, commands inside `su -c` or a container, variables that were already loaded, programs that print their settings, and MCP tools. Editing `.env` through a shell command is not stopped. It knows common names only, add your own under `files`.
+- **secret-files:** a recursive search such as `grep -r` over a folder that also contains such a file, copying the file first and reading the copy, archives, `printenv`, editors, commands inside `su -c` or a container, variables that were already loaded, programs that print their settings, `copy .env con` and `for /f` in cmd, and MCP tools. Editing `.env` through a shell command is not stopped. It knows common names only, add your own under `files`.
 - **work-copies:** plain copies and clones, targets that are only a variable, and work copies that Claude Code creates by itself.
-- **untrusted-code:** a download that is saved first and started later, commands in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, `case` inside a quoted `$(...)`, system package managers (brew, apt, winget), Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
+- **untrusted-code:** a download that is saved first and started later, commands and downloads in variables, aliases, scripts and `xargs`, text that `echo` or another program pipes into a shell, `case` inside a quoted `$(...)`, system package managers (brew, apt, winget), `Install-Module` in PowerShell, Docker images, editor extensions, `git pull`, and what a dependency of your own project does. In `review` mode the agent can set the marker without a review.
 - **desktop-control:** clicking and typing into a terminal that is already open. Close terminals and stay at the screen. Other desktop control servers are not covered.
 - **plain-dash:** text written through shell commands, and the agent's chat replies.
 - **repo-freshness:** changes that arrive on the remote during a session.
@@ -226,7 +228,7 @@ What really protects: access rights on the server, a separate account for the ag
 
 ### Tested with
 
-Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. On macOS, installation, removal, the first four guards and the prompt of `"mode": "ask"` were also tried in real Claude Code sessions. The desktop guard ran there against a stand-in server, not against the real Windows-MCP. `protected-places` and `secret-files` were tried in real sessions on macOS with local folders, not with a real network drive and not on Windows. The new guards also judged about 39,500 commands from earlier sessions, to find false alarms. Codex and other agents are not supported.
+Automated tests run with `node --test`. Used on macOS and Windows in an earlier private version. The automated tests of this version pass on macOS, Windows and Linux. On macOS, installation, removal, the first four guards and the prompt of `"mode": "ask"` were also tried in real Claude Code sessions. The desktop guard ran there against a stand-in server, not against the real Windows-MCP. `protected-places` and `secret-files` were tried in real sessions on macOS with local folders. On Windows 11 with PowerShell 5.1, `protected-places`, `secret-files` and `untrusted-code` were tried in real sessions with a mapped network drive that led to the same computer, not with a server of its own. PowerShell 7 and `"mode": "ask"` on Windows were not tried. The guards also judged about 80,000 commands from earlier sessions, to find false alarms, but only about 250 of them came from PowerShell. Codex and other agents are not supported.
 
 **If you scan this repository:** pattern-based scanners report it as dangerous, because the tests and this README contain the commands that the guards stop.
 

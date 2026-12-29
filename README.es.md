@@ -1,4 +1,4 @@
-<!-- README.md 47d7104f77d5 -->
+<!-- README.md 33e7caff4338 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -114,7 +114,7 @@ Si el archivo de configuración está dañado y nombra este guard, cada llamada 
 
 ### secret-files
 
-**Detiene:** leer `.env` y `.env.*`, claves privadas (`.key`, `.pem`, `.p12`, `id_rsa` y similares), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` y las credenciales de AWS, Docker, kubectl, GitHub y npm de tu carpeta personal, con las herramientas de archivos o con comandos como `cat`, `grep`, `git show` o `python -c`. También subirlos con `curl`, `scp`, `rsync` y similares.
+**Detiene:** leer `.env` y `.env.*`, claves privadas (`.key`, `.pem`, `.p12`, `id_rsa` y similares), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` y las credenciales de AWS, Docker, kubectl, GitHub y npm de tu carpeta personal, con las herramientas de archivos o con comandos como `cat`, `Get-Content`, `grep`, `findstr`, `git show` o `python -c`. También subirlos con `curl`, `scp`, `rsync` y similares.
 
 **Deja pasar:** usar un archivo así sin mostrarlo, por ejemplo `source .env`, `node --env-file=.env`, `ssh -i key`, añadir una línea, `grep -q '^NAME=' .env` y listar solo los nombres con `grep -o '^[A-Z_]*=' .env`. Los archivos de ejemplo como `.env.example` y las claves públicas también pasan.
 
@@ -135,7 +135,7 @@ Review it before it lands on this machine.
    also inside a longer line: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
-**Detiene:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, instalaciones por nombre con pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem y go, ejecutores de paquetes como `npx`, `uvx` y `pnpm dlx`, `claude plugin install`, `claude mcp add` y descargas que van directamente a un intérprete. También mira dentro de `bash -c "..."`, `$(...)`, subshells y heredocs que alimentan una shell.
+**Detiene:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, instalaciones por nombre con pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem y go, ejecutores de paquetes como `npx`, `uvx` y `pnpm dlx`, `claude plugin install`, `claude mcp add` y descargas que van directamente a un intérprete. También mira dentro de `bash -c "..."`, `cmd /c`, `Start-Process`, `$(...)`, subshells, bloques de PowerShell y heredocs que alimentan una shell.
 
 **Deja pasar:** `npm install` y `pip install -r requirements.txt` para lo que tu proyecto ya declara, rutas locales, `npx` para herramientas de tu propio proyecto y comandos que solo aparecen como texto, por ejemplo en un mensaje de commit.
 
@@ -212,13 +212,15 @@ Lee la llamada del agente. No puede ver lo que ocurre después de que un program
 - **Solo nombres:** `echo R:/carpeta/*` todavía puede listar nombres de archivos.
 - **Lo que se configuró antes:** alias de la shell, funciones de tu perfil, un programa que ya está en marcha.
 
+En los lugares `read-only` el guard a veces detiene demasiado. En PowerShell, una variable que contuvo una vez archivos de allí cuenta como parte del lugar hasta el final del comando, aunque después reciba otro valor. Copiar un archivo de allí a través de una variable se detiene en muchas formas de escribirlo. Casi siempre ayuda otro nombre de variable o la ruta completa en lugar de la variable.
+
 Lo que protege de verdad: los permisos de acceso en el servidor, una cuenta propia para el agente sin esos permisos, una unidad que no está conectada mientras el agente trabaja y una copia de seguridad. Usa este guard como segunda capa contra descuidos. Un agente que te configure los guards debe decírtelo antes de que elijas, y la skill de configuración está escrita así.
 
 ### Los demás guards
 
-- **secret-files:** una búsqueda recursiva como `grep -r` en una carpeta que también contiene un archivo así, copiar primero el archivo y leer la copia, archivos comprimidos, `printenv`, editores, comandos dentro de `su -c` o de un contenedor, variables que ya estaban cargadas, programas que muestran sus ajustes y herramientas MCP. No se detiene la edición de `.env` con un comando de shell. Solo conoce los nombres habituales, añade los tuyos en `files`.
+- **secret-files:** una búsqueda recursiva como `grep -r` en una carpeta que también contiene un archivo así, copiar primero el archivo y leer la copia, archivos comprimidos, `printenv`, editores, comandos dentro de `su -c` o de un contenedor, variables que ya estaban cargadas, programas que muestran sus ajustes, `copy .env con` y `for /f` en cmd y herramientas MCP. No se detiene la edición de `.env` con un comando de shell. Solo conoce los nombres habituales, añade los tuyos en `files`.
 - **work-copies:** copias y clones normales, destinos que son solo una variable, y copias de trabajo que Claude Code crea por sí mismo.
-- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, gestores de paquetes del sistema (brew, apt, winget), imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
+- **untrusted-code:** una descarga que primero se guarda y se inicia más tarde, comandos y descargas en variables, alias, scripts y `xargs`, texto que `echo` u otro programa pasa a una shell mediante un pipe, `case` dentro de un `$(...)` entre comillas, gestores de paquetes del sistema (brew, apt, winget), `Install-Module` en PowerShell, imágenes de Docker, extensiones del editor, `git pull` y lo que hace una dependencia de tu propio proyecto. En el modo `review`, el agente puede poner la marca sin una revisión.
 - **desktop-control:** hacer clic y escribir en una terminal que ya está abierta. Cierra las terminales y quédate ante la pantalla. Otros servidores de control del escritorio no están cubiertos.
 - **plain-dash:** el texto escrito mediante comandos de shell y las respuestas del agente en el chat.
 - **repo-freshness:** los cambios que llegan al remoto durante una sesión.
@@ -228,7 +230,7 @@ Lo que protege de verdad: los permisos de acceso en el servidor, una cuenta prop
 
 ### Probado con
 
-Las pruebas automáticas se ejecutan con `node --test`. Usado en macOS y Windows en una versión privada anterior. Las pruebas automáticas de esta versión pasan en macOS, Windows y Linux. En macOS también se probaron en sesiones reales de Claude Code la instalación, la desinstalación, los cuatro primeros guards y la pregunta de `"mode": "ask"`. El guard de escritorio se probó allí con un servidor de sustitución, no con el Windows-MCP real. `protected-places` y `secret-files` se probaron en sesiones reales en macOS con carpetas locales, no con una unidad de red real ni en Windows. Los guards nuevos también evaluaron unos 39.500 comandos de sesiones anteriores para encontrar falsas alarmas. Codex y otros agentes no son compatibles.
+Las pruebas automáticas se ejecutan con `node --test`. Usado en macOS y Windows en una versión privada anterior. Las pruebas automáticas de esta versión pasan en macOS, Windows y Linux. En macOS también se probaron en sesiones reales de Claude Code la instalación, la desinstalación, los cuatro primeros guards y la pregunta de `"mode": "ask"`. El guard de escritorio se probó allí con un servidor de sustitución, no con el Windows-MCP real. `protected-places` y `secret-files` se probaron en sesiones reales en macOS con carpetas locales. En Windows 11 con PowerShell 5.1, `protected-places`, `secret-files` y `untrusted-code` se probaron en sesiones reales con una unidad de red conectada que llevaba al mismo equipo, no a un servidor propio. No se probaron PowerShell 7 ni `"mode": "ask"` en Windows. Los guards también evaluaron unos 80.000 comandos de sesiones anteriores para encontrar falsas alarmas, pero solo unos 250 eran de PowerShell. Codex y otros agentes no son compatibles.
 
 **Si escaneas este repositorio:** los escáneres basados en patrones lo señalan como peligroso, porque las pruebas y este README contienen los comandos que los guards detienen.
 

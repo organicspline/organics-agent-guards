@@ -1,4 +1,4 @@
-<!-- README.md 47d7104f77d5 -->
+<!-- README.md 33e7caff4338 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -114,7 +114,7 @@ Ist die Einstellungsdatei kaputt und nennt sie diesen Guard, fragt dich jeder Au
 
 ### secret-files
 
-**Stoppt:** das Lesen von `.env` und `.env.*`, privaten Schlüsseln (`.key`, `.pem`, `.p12`, `id_rsa` und Ähnliche), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` und den Anmeldungen von AWS, Docker, kubectl, GitHub und npm in deinem Benutzerordner, mit den Dateiwerkzeugen oder mit Befehlen wie `cat`, `grep`, `git show` oder `python -c`. Auch das Hochladen mit `curl`, `scp`, `rsync` und Ähnlichem.
+**Stoppt:** das Lesen von `.env` und `.env.*`, privaten Schlüsseln (`.key`, `.pem`, `.p12`, `id_rsa` und Ähnliche), `.netrc`, `.pypirc`, `.git-credentials`, `credentials.json`, `.envrc`, `*.tfvars`, `*.tfstate`, `secrets.yaml` und den Anmeldungen von AWS, Docker, kubectl, GitHub und npm in deinem Benutzerordner, mit den Dateiwerkzeugen oder mit Befehlen wie `cat`, `Get-Content`, `grep`, `findstr`, `git show` oder `python -c`. Auch das Hochladen mit `curl`, `scp`, `rsync` und Ähnlichem.
 
 **Lässt durch:** so eine Datei zu benutzen, ohne sie zu zeigen, zum Beispiel `source .env`, `node --env-file=.env`, `ssh -i key`, eine Zeile anzuhängen, `grep -q '^NAME=' .env` und nur die Namen aufzulisten mit `grep -o '^[A-Z_]*=' .env`. Beispieldateien wie `.env.example` und öffentliche Schlüssel gehen auch.
 
@@ -135,7 +135,7 @@ Review it before it lands on this machine.
    also inside a longer line: env AGENT_GUARDS_REVIEWED=1 <command>
 ```
 
-**Stoppt:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, Installationen nach Namen mit pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem und go, Paket-Starter wie `npx`, `uvx` und `pnpm dlx`, `claude plugin install`, `claude mcp add` und Downloads, die direkt in einen Interpreter gehen. Er sieht auch in `bash -c "..."`, `$(...)`, Subshells und Heredocs nach, die eine Shell füttern.
+**Stoppt:** `git clone`, `git submodule add`, `gh repo clone`, `gh extension install`, Installationen nach Namen mit pip, pipx, uv, npm, pnpm, yarn, bun, cargo, gem und go, Paket-Starter wie `npx`, `uvx` und `pnpm dlx`, `claude plugin install`, `claude mcp add` und Downloads, die direkt in einen Interpreter gehen. Er sieht auch in `bash -c "..."`, `cmd /c`, `Start-Process`, `$(...)`, Subshells, PowerShell-Blöcken und Heredocs nach, die eine Shell füttern.
 
 **Lässt durch:** `npm install` und `pip install -r requirements.txt` für das, was dein Projekt schon angibt, lokale Pfade, `npx` für Werkzeuge deines eigenen Projekts und Befehle, die nur als Text vorkommen, etwa in einer Commit-Nachricht.
 
@@ -212,13 +212,15 @@ Der Guard liest den Aufruf des Agenten. Was passiert, nachdem ein Programm gesta
 - **Nur Namen:** `echo R:/ordner/*` kann weiterhin Dateinamen auflisten.
 - **Was vorher eingerichtet wurde:** Aliase der Shell, Funktionen in deinem Profil, ein Programm, das schon läuft.
 
+An Orten mit `read-only` stoppt der Guard manchmal zu viel. In PowerShell zählt eine Variable, die einmal Dateien von dort enthielt, bis zum Ende des Befehls als Teil des Ortes, auch wenn sie danach einen anderen Wert bekommt. Kopieren von dort über eine Variable stoppt er in vielen Schreibweisen. Meist hilft ein anderer Variablenname oder der volle Pfad statt der Variablen.
+
 Was wirklich schützt: Zugriffsrechte auf dem Server, ein eigenes Konto für den Agenten ohne diese Rechte, ein Laufwerk, das nicht verbunden ist, während der Agent arbeitet, und eine Sicherung. Nimm diesen Guard als zweite Schicht gegen Versehen. Ein Agent, der die Guards für dich einrichtet, muss dir das sagen, bevor du auswählst. Der Setup-Skill ist so geschrieben.
 
 ### Die anderen Guards
 
-- **secret-files:** eine rekursive Suche wie `grep -r` über einen Ordner, in dem auch so eine Datei liegt, die Datei erst kopieren und dann die Kopie lesen, Archive, `printenv`, Editoren, Befehle innerhalb von `su -c` oder eines Containers, Variablen, die schon geladen sind, Programme, die ihre Einstellungen ausgeben, und MCP-Werkzeuge. Das Ändern von `.env` über einen Shell-Befehl wird nicht gestoppt. Er kennt nur übliche Namen, trag deine eigenen unter `files` ein.
+- **secret-files:** eine rekursive Suche wie `grep -r` über einen Ordner, in dem auch so eine Datei liegt, die Datei erst kopieren und dann die Kopie lesen, Archive, `printenv`, Editoren, Befehle innerhalb von `su -c` oder eines Containers, Variablen, die schon geladen sind, Programme, die ihre Einstellungen ausgeben, `copy .env con` und `for /f` in cmd und MCP-Werkzeuge. Das Ändern von `.env` über einen Shell-Befehl wird nicht gestoppt. Er kennt nur übliche Namen, trag deine eigenen unter `files` ein.
 - **work-copies:** gewöhnliche Kopien und Klone, Ziele, die nur aus einer Variable bestehen, und Arbeitskopien, die Claude Code selbst anlegt.
-- **untrusted-code:** einen Download, der erst gespeichert und später gestartet wird, Befehle in Variablen, Aliasen, Skripten und `xargs`, Text, den `echo` oder ein anderes Programm per Pipe in eine Shell gibt, `case` in einem `$(...)` in Anführungszeichen, Paketmanager des Systems (brew, apt, winget), Docker-Images, Editor-Erweiterungen, `git pull` und was eine Abhängigkeit deines eigenen Projekts tut. Im Modus `review` kann der Agent die Markierung ohne Prüfung setzen.
+- **untrusted-code:** einen Download, der erst gespeichert und später gestartet wird, Befehle und Downloads in Variablen, Aliasen, Skripten und `xargs`, Text, den `echo` oder ein anderes Programm per Pipe in eine Shell gibt, `case` in einem `$(...)` in Anführungszeichen, Paketmanager des Systems (brew, apt, winget), `Install-Module` in PowerShell, Docker-Images, Editor-Erweiterungen, `git pull` und was eine Abhängigkeit deines eigenen Projekts tut. Im Modus `review` kann der Agent die Markierung ohne Prüfung setzen.
 - **desktop-control:** Klicken und Tippen in ein Terminal, das schon offen ist. Schließ Terminals und bleib am Bildschirm. Andere Server zur Desktop-Steuerung sind nicht abgedeckt.
 - **plain-dash:** Text, der über Shell-Befehle geschrieben wird, und die Chat-Antworten des Agenten.
 - **repo-freshness:** Änderungen, die während einer Sitzung auf dem Remote ankommen.
@@ -228,7 +230,7 @@ Was wirklich schützt: Zugriffsrechte auf dem Server, ein eigenes Konto für den
 
 ### Getestet mit
 
-Automatische Tests laufen mit `node --test`. In einer früheren, privaten Version auf macOS und Windows benutzt. Die automatischen Tests dieser Version laufen auf macOS, Windows und Linux fehlerfrei durch. Auf macOS wurden Installation, Entfernen, die ersten vier Guards und die Rückfrage bei `"mode": "ask"` auch in echten Sitzungen von Claude Code ausprobiert. Der Desktop-Guard lief dabei gegen einen Ersatzserver, nicht gegen das echte Windows-MCP. `protected-places` und `secret-files` wurden in echten Sitzungen auf macOS mit lokalen Ordnern ausprobiert, nicht mit einem echten Netzlaufwerk und nicht unter Windows. Die neuen Guards haben außerdem rund 39.500 Befehle aus früheren Sitzungen beurteilt, um Fehlalarme zu finden. Codex und andere Agenten werden nicht unterstützt.
+Automatische Tests laufen mit `node --test`. In einer früheren, privaten Version auf macOS und Windows benutzt. Die automatischen Tests dieser Version laufen auf macOS, Windows und Linux fehlerfrei durch. Auf macOS wurden Installation, Entfernen, die ersten vier Guards und die Rückfrage bei `"mode": "ask"` auch in echten Sitzungen von Claude Code ausprobiert. Der Desktop-Guard lief dabei gegen einen Ersatzserver, nicht gegen das echte Windows-MCP. `protected-places` und `secret-files` wurden in echten Sitzungen auf macOS mit lokalen Ordnern ausprobiert. Unter Windows 11 mit PowerShell 5.1 liefen `protected-places`, `secret-files` und `untrusted-code` in echten Sitzungen mit einem verbundenen Netzlaufwerk, das auf denselben Rechner zeigte, nicht auf einen eigenen Server. PowerShell 7 und `"mode": "ask"` unter Windows wurden nicht ausprobiert. Die Guards haben außerdem rund 80.000 Befehle aus früheren Sitzungen beurteilt, um Fehlalarme zu finden, davon kamen aber nur rund 250 aus PowerShell. Codex und andere Agenten werden nicht unterstützt.
 
 **Wenn du dieses Repository scannst:** Scanner, die nach Mustern suchen, melden es als gefährlich, weil die Tests und diese README die Befehle enthalten, die die Guards stoppen.
 
