@@ -140,12 +140,18 @@ function setsProperty({ powershell, raw, valuesOf }, isInside) {
 /** $files | Move-Item: the variable holds files of the place. Lines of Get-Content know their file too. */
 const holdsFiles = ({ powershell, valuesOf }, { words }, isInside) => powershell && words.some((w) => /\$/.test(w) && valuesOf(w).some(isInside));
 
+/** $t | python x.py, where $t only ever got the text of a file. */
+function holdsText(words, held) {
+  const name = words.length === 1 && /^\$\{?(\w+)\}?$/.exec(words[0])?.[1].toLowerCase();
+  return !!name && !!held?.texts.has(name) && !held.others.has(name);
+}
+
 /** Takes what comes through the pipe as text. A command that writes needs a file that is named and known: -Path { $_.FullName } is not. */
-function takesText({ name, args, raw, command, pipeline, valuesOf }, isInside) {
+function takesText({ name, args, raw, command, pipeline, valuesOf, held }, isInside) {
   if (command.blocks.length) return false;
   if (/^(convertfrom-(json|csv)|clip|set-clipboard|scb|out-gridview|ogv|measure|group)$/.test(name)) return true;
   // Lines of a file go into a script. Not files, and not a program that stands in the command: perl -ne unlink
-  if (/^(python[\d.]*|node|ruby|perl)$/.test(name)) return /^[^-]/.test(args[0] ?? "") && pipeline[0].words.length === 1 && /^@?\(?(get-content|gc|cat|type|git)\b/i.test(valuesOf(pipeline[0].words[0])[0] ?? "");
+  if (/^(python[\d.]*|node|ruby|perl)$/.test(name)) return /^[^-]/.test(args[0] ?? "") && holdsText(pipeline[0].words, held);
   if (/^(%|foreach|foreach-object)$/.test(name)) return args.length === 1 && /^(name|basename|fullname|extension|length)$/i.test(args[0]);
   if (/^(copy-item|cpi|cp|copy)$/.test(name)) return args.length === 2 && /^-destination$/i.test(args[0]) && !isInside(args[1]) && !/[$({]/.test(args[1]);
   if (!/^(set-content|sc|add-content|ac|out-file|export-csv|epcsv|tee-object)$/.test(name)) return false;

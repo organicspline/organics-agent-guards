@@ -15,6 +15,7 @@ const RESULT = /^[@$]?\((.*)\)\.(?:sum|count|length|average|maximum|minimum|name
 function isPlainResult(word) {
   const inner = RESULT.exec(word)?.[1];
   if (inner === undefined) return false;
+  if (/["'`]/.test(inner)) return false; // a parenthesis in quotes would count
   let depth = 0;
   for (const c of inner) {
     if (c === "(") depth++;
@@ -22,6 +23,8 @@ function isPlainResult(word) {
   }
   return depth === 0;
 }
+/** Commands whose result is the text of a file, not a file and no list of paths. */
+const TEXT = /^(?:@?\(\s*)?(?:(?:get-content|gc|cat|type)\s|git\s(?:-c\s+\S+\s+)?(?:log|show|diff|blame)\b)[^|;{}()]*\)?$/i;
 const STORES = /^-(ov|outvariable|pv|pipelinevariable|variable)$/i;
 
 /** Does the word name one of these variables or functions, for more than a name or a size? */
@@ -36,7 +39,7 @@ function refers(word, { variables, functions, tables }, current = false) {
 }
 
 function holders(list, isInside) {
-  const found = { variables: new Set(), functions: new Set(), /** In $h = @{ Name = $file } a name is what somebody put there. */ tables: new Set() };
+  const found = { variables: new Set(), functions: new Set(), /** In $h = @{ Name = $file } a name is what somebody put there. */ tables: new Set(), /** Variables that hold text, and those that got something else. */ texts: new Set(), others: new Set() };
   const size = () => found.variables.size + found.functions.size + found.tables.size;
   const add = (name) => name && found.variables.add(name.toLowerCase());
   const known = new Map();
@@ -61,8 +64,26 @@ function holders(list, isInside) {
     return (answers[at] = [...words, ...command.inputs].some((w) => isDirty(w, current)) || inner.some((c) => gives(c, current)));
   }
 
+  const tables = new Map();
+  /** Something in it builds an object whose names somebody chose: @{ Name = $file } */
+  function buildsTable(command) {
+    if (tables.has(command)) return tables.get(command);
+    checkClock();
+    const inner = [command.subshell, ...command.blocks, ...command.substitutions].flat(2);
+    const answer = command.words.some((w) => w.includes("@{")) || inner.some(buildsTable);
+    tables.set(command, answer);
+    return answer;
+  }
+
   function visit(pipelines, current) {
     for (const [place, pipeline] of pipelines.entries()) {
+      const builds = pipeline.some(buildsTable);
+      const store = (name) => {
+        if (!name) return;
+        add(name);
+        found.others.add(name.toLowerCase());
+        if (builds) found.tables.add(name.toLowerCase());
+      };
       // $l = & { ... } is read as two commands: "$l =" and what is called.
       const called = /=$/.test(pipeline[0].words.at(-1)) && pipelines[place + 1]?.[0].called.length ? pipelines[place + 1] : [];
       const whole = [...pipeline, ...called].some((c) => gives(c, current));
@@ -70,17 +91,21 @@ function holders(list, isInside) {
       for (const [index, command] of pipeline.entries()) {
         const { words } = command;
         const assigned = index ? null : powershellAssignment(words);
-        if (assigned?.values.some((w) => /^(\[\w.]+\])?@\{/.test(w))) for (const name of assigned.names) found.tables.add(name.toLowerCase());
+        const copied = assigned?.values.length === 1 && /^\$\{?(?:\w+:)?(\w+)\}?$/.exec(assigned.values[0])?.[1].toLowerCase();
+        for (const name of assigned?.names ?? []) {
+          if (builds || found.tables.has(copied)) found.tables.add(name.toLowerCase());
+          found[pipeline.length === 1 && TEXT.test(assigned.values.join(" ")) ? "texts" : "others"].add(name.toLowerCase());
+        }
         const member = !index && /^[^=]*=(?!=)/.test((words[0] ?? "") + (words[1] ?? "")) && /^\$\{?(?:\w+:)?(\w+)\}?[.[]/.exec(words[0]);
         if (member) found.tables.add(member[1].toLowerCase());
         const loop = /^in$/i.test(words[1]) && /^\$\{?(\w+)\}?$/.exec(words[0]);
-        if (loop && whole) add(loop[1]);
+        if (loop && whole) store(loop[1]);
         else if (!index && whole) {
           for (const name of powershellAssignment(words)?.names ?? []) add(name);
           // $h.F = gci X:\ro
           if (/^\$/.test(words[0] ?? "") && /^[^=]*=(?!=)/.test(words[0] + (words[1] ?? ""))) add(/^\$\{?(?:\w+:)?(\w+)/.exec(words[0])?.[1]);
         }
-        if (whole) for (const [i, w] of words.entries()) if (STORES.test(w)) add((words[i + 1] ?? "").replace(/^\+/, ""));
+        if (whole) for (const [i, w] of words.entries()) if (STORES.test(w)) store((words[i + 1] ?? "").replace(/^\+/, ""));
         if (/^(function|filter)$/i.test(words[0]) && words[1] && command.blocks.flat(2).some((c) => gives(c, false))) found.functions.add(words[1].toLowerCase());
         const switched = /^switch$/i.test(words[0]) && (words.slice(1).some((w) => isDirty(w, current)) || command.substitutions.flat(2).some((c) => gives(c, current)));
         for (const inner of [command.subshell, ...command.substitutions]) visit(inner, current);

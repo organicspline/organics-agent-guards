@@ -869,6 +869,32 @@ each("place, names and scripts, allowed", place, "PowerShell", null, [
   "function G { gci X:\\ro }; $n = (G).Count; node x.js $n",
 ]);
 
+each("place, objects with chosen names, stopped", place, "PowerShell", "deny", [
+  "$f = gci X:\\ro; $h = [ordered]@{ Name = $f }; node x.js $h.Name",
+  "$f = gci X:\\ro; $h = [pscustomobject]@{ Name = $f }; node x.js $h.Name",
+  "$f = gci X:\\ro; $h = [System.Collections.Hashtable]@{ Name = $f }; node x.js $h.Name",
+  "$l = gci X:\\ro | % { @{ Name = $_.FullName } }; node x.js $l.Name",
+  "$l = gci X:\\ro | % { [pscustomobject]@{ Name = $_.FullName } }; foreach ($f in $l) { node x.js $f.Name }",
+  "$l = gci X:\\ro | select @{ n = 'Name'; e = { $_.FullName } }; node x.js $l.Name",
+  "foreach ($f in gci X:\\ro | % { @{ Name = $_.FullName } }) { node x.js $f.Name }",
+  "gci X:\\ro | % { @{ Name = $_.FullName } } -OutVariable l; node x.js $l.Name",
+  "$l = gci X:\\ro | % { @{ Name = $_.FullName } }; $m = $l; node x.js $m.Name",
+  "function G { gci X:\\ro }; $l = (G | ? Name -ne '(').FullName, (G | ? Name -ne ')').Name; node x.js $l",
+  "$t = gc X:\\ro\\a; $t = gci X:\\ro; $t | python x.py",
+  "$t = gc X:\\ro\\a; $t += gci X:\\ro; $t | python x.py",
+  "$t = gc X:\\ro\\a | % { $_.PSPath }; $t | python x.py",
+  "$t = gc X:\\ro\\a; $t.PSPath | python x.py",
+  "$t = git -C X:\\ro ls-files; $t | python x.py",
+  "$t = @(gc X:\\ro\\a; gci X:\\ro); $t | python x.py",
+  "$t = (gc X:\\ro\\a).PSPath; $t | node x.js",
+]);
+
+each("place, objects with chosen names, allowed", place, "PowerShell", null, [
+  "$t = gc X:\\ro\\r.txt; $t | python x.py",
+  "$t = Get-Content X:\\ro\\r.txt -Raw; $t | node x.js",
+  "$l = gci X:\\ro; foreach ($f in $l) { \"$($f.Name)\" }",
+]);
+
 test("find of Unix in PowerShell", () => {
   for (const c of ["find . -name '*.key'", "find input -iname '*.ppt' -o -iname '*.key'", "find . -type f -not -path './.*'"]) assert.equal(secret(c, "PowerShell"), null, c);
 });
