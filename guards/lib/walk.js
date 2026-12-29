@@ -88,7 +88,7 @@ function walk(source, { cwd, powershell = false }, visit) {
     if (Date.now() > end) throw tooLong();
     return visit(visited);
   };
-  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: cwd, stack: [], depth: 0, texts: [] }, inTime);
+  return pipelines(parse(source, { powershell }), { cwd, powershell, variables: Object.create(null), before: cwd, stack: [], others: [], depth: 0, texts: [] }, inTime);
 }
 
 const copy = (scope, changes) => ({ ...scope, variables: Object.assign(Object.create(null), scope.variables), ...changes });
@@ -122,17 +122,33 @@ const RUNS_BLOCK = /^(if|elseif|else|while|until|do|for|foreach|switch|try|catch
 function blocksOf(command, received, scope, visit) {
   const words = powershellAssignment(command.words)?.values ?? command.words;
   const stays = !words.length || RUNS_BLOCK.test(words[0]);
-  for (const block of command.blocks) {
+  for (const [i, block] of command.blocks.entries()) {
     const known = scope.variables;
+    const folders = foldersOf(scope);
     const own = stays ? Object.assign(scope, { variables: Object.assign(Object.create(null), known) }) : copy(scope);
     const hit = pipelinesIn(block, own, visit, received);
     if (hit) return hit;
     if (!stays) continue;
+    // Only these blocks run for sure: & { }, do { }, finally { }
+    if (!/^(|finally|do|begin|process|end|\.|measure-command)$/i.test(command.leads[i])) addFolders(scope, folders);
     for (const [name, values] of Object.entries(known)) {
       if (scope.variables[name] !== values) assign(scope, name, [...new Set([...values, ...scope.variables[name]])].slice(0, MAX_WORDS));
     }
   }
   return null;
+}
+
+const foldersOf = ({ cwd, before, stack, others }) => [{ cwd, before, stack }, ...others];
+const MAX_FOLDERS = 16;
+/** After `if (...) { cd x }` nobody knows the folder, so what follows is judged in each one. */
+function addFolders(scope, more) {
+  const seen = new Set();
+  const all = [...foldersOf(scope), ...more].filter(({ cwd, before, stack }) => {
+    const key = JSON.stringify([cwd, before, stack]);
+    return !seen.has(key) && seen.add(key);
+  });
+  if (all.length > MAX_FOLDERS) throw tooLong();
+  scope.others = all.slice(1);
 }
 
 /** All values that the right side of a PowerShell assignment can have. */
@@ -187,7 +203,7 @@ function single(command, { pipeline, index, received }, scope, visit) {
   const lists = command.arrays.map(({ name: list, words: items, append }) => ({ list, append, items: expandAll(items) }));
   const inside = scope.depth < MAX_DEPTH;
   const text = inside && program?.text ? program.text : null;
-  const hit = visit({
+  const visited = {
     name,
     program: starts,
     args: text === null ? args : cmd ? args.slice(0, cmd.at + 1) : args.filter((a) => a !== text && !(/^(eval|iex|invoke-expression)$/.test(name) || POWERSHELL.test(name))),
@@ -203,7 +219,8 @@ function single(command, { pipeline, index, received }, scope, visit) {
     inputs: expandAll(command.inputs),
     redirects: command.redirects.flatMap(({ operator, target }) => expand(target, scope).map((t) => ({ operator, target: t }))),
     texts: received,
-  });
+  };
+  const hit = first([scope.cwd, ...new Set(scope.others.map((o) => o.cwd))], (cwd) => visit({ ...visited, cwd }));
   if (hit) return hit;
 
   if (loop) assign(scope, loop[0], args);
@@ -255,8 +272,18 @@ function turnStack(name, args, scope) {
   [scope.cwd, scope.stack] = [next[0], next.slice(1)];
 }
 
-/** Follows cd, `cd -`, pushd and popd. */
+/** Follows cd, `cd -`, pushd and popd, from every folder that is possible here. */
 function changeFolder(name, args, scope) {
+  const moved = scope.others.map((other) => {
+    const own = { ...scope, ...other };
+    changeOne(name, args, own);
+    return { cwd: own.cwd, before: own.before, stack: own.stack };
+  });
+  changeOne(name, args, scope);
+  if (moved.length) addFolders(Object.assign(scope, { others: [] }), moved);
+}
+
+function changeOne(name, args, scope) {
   const before = scope.cwd;
   // `R:` alone changes the drive on Windows.
   if (scope.powershell && /^[a-z]:$/.test(name)) return void (scope.cwd = `${name}/`);

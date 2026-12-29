@@ -96,12 +96,28 @@ function cmdText(args) {
   const at = args.findIndex((a) => /^\/{1,2}[ckr]$/i.test(a));
   if (at === -1) return null;
   const [first = "", ...rest] = args.slice(at + 1);
-  return { at, text: [first, ...rest.map(inQuotes)].join(" ") };
+  return { at, text: fromCmd([first, ...rest.map(inQuotes)].join(" ")) };
+}
+
+/** Text for cmd in the spelling of PowerShell: only " quotes, ^ escapes, and ' # { } ` are ordinary characters. */
+function fromCmd(text) {
+  let quoted = false;
+  const same = text.replace(/\^([^])|[^]/g, (c, escaped) => {
+    if (c === '"') quoted = !quoted;
+    if (escaped !== undefined && !quoted) return /\s/.test(escaped) ? escaped : `\`${escaped}`;
+    if (escaped !== undefined) return c[0] + (/[`$]/.test(escaped) ? `\`${escaped}` : escaped);
+    return (quoted ? /[`$]/ : /['#{}`$]/).test(c) ? `\`${c}` : c;
+  });
+  return same
+    .replace(/(^|[&|(]\s*)@/g, "$1")
+    .replace(/\bif\s+(?:\/i\s+)?(?:not\s+)?(?:exist\s+("[^"]*"|[^\s"]+)|(?:errorlevel|defined)\s+\S+|(?:"[^"]*"|[^\s"=]+)\s*==\s*(?:"[^"]*"|[^\s"]+))\s+/gi, (all, file) => (file ? `test-path ${file}; ` : ""))
+    .replace(/(\bfor\s[^()&|]{0,200}\([^()]{0,4000}\))\s*do\s+/gi, "$1; ");
 }
 
 const START = /^(start-process|saps|start)$/;
-const START_SWITCH = /^(wait|nonewwindow|passthru|loaduserprofile|usenewenvironment|confirm|whatif)$/;
-const START_VALUE = /^(workingdirectory|windowstyle|verb|credential|environment|redirectstandard\w+)$/;
+const START_OPTIONS = [["program", "filepath"], ["rest", "argumentlist args"], ["skip", "workingdirectory windowstyle verb credential environment redirectstandardinput redirectstandardoutput redirectstandarderror"], ["", "wait nonewwindow passthru loaduserprofile usenewenvironment confirm whatif"]];
+/** What follows an option of Start-Process, which may be shortened. undefined: not an option of it. */
+const startOption = (option) => START_OPTIONS.find(([, names]) => names.split(" ").some((name) => name.startsWith(option)))?.[0];
 const unquote = (text) => text.trim().replace(/^(['"])(.*)\1$/s, "$2");
 /** 'a','b' and @('a', 'b') as single texts. */
 const items = (word) => word.replace(/^@?\(([^()]*)\)$/s, "$1").split(",").map(unquote).filter(Boolean);
@@ -111,16 +127,20 @@ function startText(args) {
   let program = null;
   const rest = [];
   let next = null;
-  for (const [i, word] of args.entries()) {
+  const words = args.flatMap((a) => {
+    const [, option, value] = /^(-[a-z]+):(.*)$/is.exec(a) ?? [];
+    if (!option || startOption(option.slice(1).toLowerCase()) === undefined) return [a];
+    return startOption(option.slice(1).toLowerCase()) ? [option, value] : [];
+  });
+  for (const [i, word] of words.entries()) {
     const option = next ? null : /^-([a-z]+)$/i.exec(word)?.[1].toLowerCase();
-    if (option && "filepath".startsWith(option)) next = "program";
-    else if (option && ("argumentlist".startsWith(option) || option === "args")) next = "rest";
-    else if (option && START_VALUE.test(option)) next = "skip";
-    else if (option && START_SWITCH.test(option)) continue;
-    else if (!next && program === null && /^\/{1,2}[a-z]+$/i.test(word)) next = /^\/+d$/i.test(word) ? "skip" : null;
+    const follows = option ? startOption(option) : undefined;
+    if (follows !== undefined) next = follows || null;
+    else if (!next && program === null && word.startsWith("-")) continue;
+    else if (!next && program === null && /^\/{1,2}[a-z]+$/i.test(word)) next = /^\/+(d|affinity|node|machine)$/i.test(word) ? "skip" : null;
     else {
       // start "My title" program
-      const isTitle = !next && program === null && (!word || (/^[^\\/]*\s[^\\/]*$/.test(word) && i < args.length - 1));
+      const isTitle = !next && program === null && (!word || (/^[^\\/]*\s[^\\/]*$/.test(word) && i < words.length - 1));
       if (next === "program" || (!next && program === null)) program = isTitle ? null : unquote(word);
       else if (next !== "skip") rest.push(...items(word));
       if (!word.endsWith(",")) next = null;
@@ -168,4 +188,4 @@ function powershellWords(command, index) {
   return command.blocks.length || /^(function|filter|class|enum)$/i.test(words[0]) || words.slice(1).every((w) => w.startsWith("(")) ? [] : words;
 }
 
-module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, cmdText, START, startText, items, powershellAssignment, powershellWords };
+module.exports = { SEARCH_VALUES, ASSIGNMENT, INTERPRETER, SHELL, POWERSHELL, baseName, unwrap, operands, programOf, nativePath, withSubshell, CONTROL, cmdText, START, startText, items, powershellAssignment, powershellWords };

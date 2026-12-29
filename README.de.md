@@ -1,4 +1,4 @@
-<!-- README.md cc974959eb93 -->
+<!-- README.md d33cefb3d894 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -208,7 +208,6 @@ Der Guard liest den Aufruf des Agenten. Was passiert, nachdem ein Programm gesta
 
 - **Programme, die von selbst Dateien öffnen:** eine Datei aus Blender, After Effects oder Office mit Verknüpfungen zum Server, ein Skript, in dem der Pfad steht, ein Build-Werkzeug mit einer Konfigurationsdatei, ein MCP-Server, der im Aufruf keinen Pfad bekommt.
 - **Zusammengesetzte Pfade:** Texte, die in einem Skript verbunden oder kodiert werden, `Join-Path` mit einer Variablen, ein Pfad, der aus einer Datei gelesen wird.
-- **Ordner, die von einer Bedingung abhängen:** Wechseln mehrere Zweige eines `if` in verschiedene Ordner, zählt der letzte.
 - **Andere Wege zu denselben Daten:** ein anderer Laufwerksbuchstabe, Einhängepunkt, Rechnername oder eine IP-Adresse, die du nicht eingetragen hast (ein Kurzname wie `nas`, wenn du `nas.example.lan` eingetragen hast), kurze 8.3-Namen, `ssh`, `ftp://` oder `rsync://` auf den Server, ein Platzhalter, der durch eine Verknüpfung läuft, Suchindizes wie Spotlight.
 - **Nur Namen:** `echo R:/ordner/*` kann weiterhin Dateinamen auflisten.
 - **Was vorher eingerichtet wurde:** Aliase der Shell, Funktionen in deinem Profil, ein Programm, das schon läuft.

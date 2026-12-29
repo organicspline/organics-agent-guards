@@ -206,7 +206,6 @@ It reads the call of the agent. It cannot see what happens after a program has s
 
 - **Programs that open files by themselves:** a Blender, After Effects or Office file with links to the server, a script that has the path inside, a build tool with a config file, an MCP server that gets no path in its call.
 - **Paths that are put together:** strings joined or encoded inside a script, `Join-Path` with a variable, a path read from a file.
-- **Folders that depend on a condition:** when several branches of an `if` change to different folders, the last one counts.
 - **Other ways to the same data:** another drive letter, mount, computer name or IP address that you did not list (a short name such as `nas` when you listed `nas.example.lan`), short 8.3 names, `ssh`, `ftp://` or `rsync://` to the server, a wildcard that runs through a link, search indexes such as Spotlight.
 - **Names only:** `echo R:/folder/*` can still list file names.
 - **What was set up before:** shell aliases, functions in your profile, a program that is already running.

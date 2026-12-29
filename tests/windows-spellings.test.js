@@ -310,6 +310,62 @@ each("code, more allowed", code, "PowerShell", null, [
   "Start-Process npm -ArgumentList 'run','dev'",
 ]);
 
+each("place, statements and cmd, stopped", place, "PowerShell", "deny", [
+  "if (1) { 'a' } gc X:\\protected\\a",
+  "foreach ($i in 1) { $i } Remove-Item X:\\ro\\a",
+  "cd X:\\; if ($false) { cd C:\\ }; gc protected\\a",
+  "if (Test-Path X:\\) { cd X:\\ } else { cd C:\\ }; gc protected\\a",
+  "Set-Location X:\\; try { Set-Location C:\\tmp } catch {}; Remove-Item ro\\a",
+  "cd X:\\; if (0) { cd C:\\ }; cd ro; ri a",
+  "try { gci | select Name, @{n='x';e={ $_.Length }}; cd X:\\; gc protected\\a } catch {}",
+  "$sb={ cd X:\\; gc protected\\a }; & $sb",
+  "cmd /c \"echo it's & del X:\\ro\\a\"",
+  "cmd /c \"for %i in (X:\\ro\\*) do del %i\"",
+  "cmd /c \"cd /d X:\\ & del ro\\a\"",
+]);
+
+each("place, statements and cmd, allowed", place, "PowerShell", null, [
+  "cd X:\\; if (0) { cd C:\\ }; cd D:\\; gc protected\\a",
+  "Push-Location X:\\; try { gci } finally { Pop-Location }; gc protected\\a",
+  "cd X:\\; & { cd C:\\ }; gc protected\\a",
+  "$h=@{Path='X:\\ro\\a'; Raw=$true}; gc @h",
+  "cmd /c \"echo it's & type X:\\ro\\a\"",
+]);
+
+each("secret, statements and cmd, stopped", secret, "PowerShell", "deny", [
+  "try { 1 } catch { 2 } gc .env",
+  "gci | select @{n='x';e={ gc .env }}",
+  "cmd /c \"echo it's & type .env\"",
+]);
+
+each("code, statements and cmd, stopped", code, "PowerShell", "deny", [
+  "if (1) { 'a' } git clone https://e.com/a/b",
+  "function f { 1 } npx evil",
+  "$x = if (1) { 'a' } else { 'b' }; npx evil",
+  "$x = if (1) { npx evil } else { 'b' }",
+  "$h = @{ A = git clone https://e.com/a/b }",
+  "$h = @{ A = { npx evil } }",
+  "Start-Process -Wait:$true git -ArgumentList 'clone','https://e.com/a/b'",
+  "Start-Process -NoNew git -Arg 'clone https://e.com/a/b'",
+  "Start-Process -Work C:\\t git 'clone https://e.com/a/b'",
+  "Start-Process -FilePath:git -ArgumentList:'clone https://e.com/a/b'",
+  "cmd /c start /affinity 1 npx evil",
+  "cmd /c start /b /wait npx evil",
+  "Start-Process -WindowStyle Hidden npx evil",
+  "cmd /c \"echo it's & git clone https://e.com/a/b\"",
+  "cmd /c \"echo # & npx evil\"",
+  "cmd /c \"echo { & npx evil\"",
+  "cmd /c \"echo a ^& b & npx evil\"",
+  "cmd /c \"@npx evil\"",
+  "cmd /c \"for %i in (a b) do npx evil\"",
+  "cmd /c \"if exist a (npx evil)\"",
+  "cmd /c \"if not exist a npx evil\"",
+]);
+
+each("code, statements and cmd, allowed", code, "PowerShell", null, [
+  "cmd /c \"echo a ^& npx evil\"",
+]);
+
 test("a folder on another drive that is named like the letter is not the drive", () => {
   const x = readPlace("X:/protected", "win32");
   for (const text of ["C:/x/protected/a.txt", 'cat "D:/x/protected/a"']) assert.equal(mentions(text, x), false, text);
@@ -320,5 +376,7 @@ test("blocks in blocks and long chains end in time", () => {
   const chain = "$s='a';" + "$s += 'b' + 'c';".repeat(300) + "cd X:\\; gc protected\\a";
   assert.equal(place(chain, "PowerShell"), "deny");
   assert.equal(place("if (1) { ".repeat(200) + "cd X:\\; gc protected\\a" + " }".repeat(200), "PowerShell"), "deny");
+  assert.throws(() => code("{ ".repeat(3000), "PowerShell"), { code: "TOO_LONG" });
+  code(`cmd /c "${"for a ".repeat(20000)}"`, "PowerShell");
   assert.ok(Date.now() - start < 5000);
 });

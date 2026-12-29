@@ -1,5 +1,7 @@
 "use strict";
 const { checkClock } = require("./clock");
+const { CONTROL } = require("./command");
+const { tooLong } = require("./io");
 
 /**
  * Reads a command line into pipelines of commands, respecting quotes, comments and heredocs.
@@ -22,8 +24,9 @@ const newCommand = () => ({
   redirects: [],
   /** NAME=(a b) as { name, words, append }. */
   arrays: [],
-  /** One list of pipelines for each { ... } in PowerShell. */
+  /** One list of pipelines for each { ... } in PowerShell, and in `leads` the word in front of each. */
   blocks: [],
+  leads: [],
 });
 
 /** The text in $'...', where \n and \x41 are escapes. */
@@ -40,11 +43,16 @@ const isEmpty = (command) => Object.values(command).every((list) => !list.length
 
 /** How deep $(( is read both as arithmetic and as a command. Every level doubles the work. */
 const MAX_READINGS = 2;
+/** Deeper than this Node runs out of stack at a place that nobody can foresee. */
+const MAX_NESTED = 400;
 
 /** Words of PowerShell that can stand directly in front of {, also behind another block: } else{ */
 const BEFORE_BLOCK = /^(else|elseif|catch|finally|while|until|begin|process|end)$/i;
 /** A filter is judged by the text of its block. */
 const FILTER = /^(\?|where(-object)?)$/i;
+
+/** What can follow a block in the same statement. Anything else starts a new command, also without a semicolon. */
+const CONTINUES = /(?=[ \t]*(?:(?:else|elseif|catch|finally|while|until)\b|\{))/iy;
 
 const dropHereStrings = (source) => source.replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n\1@/g, "''");
 
@@ -52,6 +60,7 @@ function reader(source, powershell, level = 0) {
   const escape = powershell ? "`" : "\\";
   /** Heredocs that were announced with << and whose body starts after the next newline. */
   let heredocs = [];
+  let nesting = 0;
   let i = 0;
 
   const match = (sticky) => {
@@ -147,6 +156,7 @@ function reader(source, powershell, level = 0) {
   /** Reads commands up to `close` or the end. */
   function commands(close) {
     checkClock();
+    if (++nesting > MAX_NESTED) throw tooLong();
     const pipelines = [];
     let pipeline = [];
     let command = newCommand();
@@ -190,17 +200,28 @@ function reader(source, powershell, level = 0) {
     /** { ... } in PowerShell. @{ ... }, ${name} and stash@{0} are no blocks. Returns false for them and when it is only a character. */
     const block = () => {
       const first = !command.words.length;
-      if (word !== null && !/[)\]]$/.test(word) && !(first ? /^([\w-]+|%|\?)$/ : BEFORE_BLOCK).test(word)) return false;
+      if (word !== null && !/[)\]=]$/.test(word) && !(first ? /^([\w-]+|%|\?)$/ : BEFORE_BLOCK).test(word)) return false;
       endWord();
       const start = i++;
+      command.leads.push(command.words.at(-1) ?? "");
       command.blocks.push(commands("}"));
       if (FILTER.test(command.words[0])) command.words.push(source.slice(start, i));
+      const { words } = command;
+      const statement = /=$/.test(words[0]) || words[1] === "=" ? words[words.findIndex((w) => w.endsWith("=")) + 1] : words[0];
+      if (!pipeline.length && CONTROL.test(statement) && !match(CONTINUES)) endPipeline();
       return true;
     };
-    /** The entries of a hashtable are data, except for the substitutions in them. */
+    /** The entries of a hashtable are data, except for blocks, substitutions and commands in them: @{ a = git status } */
     const hashtable = () => {
       const start = i++;
-      command.substitutions.push(...commands("}").flat().flatMap((inner) => inner.substitutions));
+      for (const entry of commands("}")) {
+        const [inner] = entry;
+        const at = inner.words.findIndex((w) => w.includes("="));
+        const words = at === -1 ? [] : [inner.words[at].replace(/^[^=]*=/, ""), ...inner.words.slice(at + 1)].filter(Boolean);
+        command.substitutions.push(...entry.flatMap((c) => [...c.substitutions, ...c.blocks]));
+        const runs = /^[a-z][\w.-]*$/i.test(words[0]) && words.length > 1;
+        if (runs || entry.length > 1) command.substitutions.push([[{ ...inner, words: runs ? words : [], substitutions: [], blocks: [], leads: [] }, ...entry.slice(1)]]);
+      }
       add(source.slice(start, i));
     };
     const redirection = () => {
@@ -283,6 +304,7 @@ function reader(source, powershell, level = 0) {
       }
     }
     endPipeline();
+    nesting--;
     return pipelines;
   }
 

@@ -1,4 +1,4 @@
-<!-- README.md cc974959eb93 -->
+<!-- README.md d33cefb3d894 -->
 
 <img src="docs/logo.svg" width="96" alt="">
 
@@ -208,7 +208,6 @@ Lee la llamada del agente. No puede ver lo que ocurre después de que un program
 
 - **Programas que abren archivos por su cuenta:** un archivo de Blender, After Effects u Office con enlaces al servidor, un script que lleva la ruta dentro, una herramienta de compilación con un archivo de configuración, un servidor MCP que no recibe ninguna ruta en la llamada.
 - **Rutas compuestas:** textos unidos o codificados dentro de un script, `Join-Path` con una variable, una ruta leída de un archivo.
-- **Carpetas que dependen de una condición:** si varias ramas de un `if` cambian a carpetas distintas, cuenta la última.
 - **Otros caminos a los mismos datos:** otra letra de unidad, punto de montaje, nombre de equipo o dirección IP que no indicaste (un nombre corto como `nas` si indicaste `nas.example.lan`), nombres cortos 8.3, `ssh`, `ftp://` o `rsync://` al servidor, un comodín que pasa por un enlace, índices de búsqueda como Spotlight.
 - **Solo nombres:** `echo R:/carpeta/*` todavía puede listar nombres de archivos.
 - **Lo que se configuró antes:** alias de la shell, funciones de tu perfil, un programa que ya está en marcha.
